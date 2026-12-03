@@ -1,0 +1,44 @@
+# Wadang 瓦当
+
+English · [简体中文](README.zh-Hans.md)
+
+A row of small, carefully drawn widgets for the macOS menu bar.
+
+*Wadang* (瓦当) are the round carved tile ends that line the eaves of a traditional Chinese roof, one after another along the top edge. Wadang does the same along the top edge of your screen.
+
+<p align="center">
+  <img src="docs/images/battery.png" width="300" alt="Battery card: charge dial with supply and use watts">
+  <img src="docs/images/clock.png" width="300" alt="Clock card: the sun's path across the selected city's day">
+</p>
+
+## Widgets
+
+**Battery** replaces the system battery icon and sits where it used to be. The icon shows not just the charge level but where it is heading: a short preview of the next half hour, with an arrow when charging. Click it for a dial with the charge level, time to full or empty, and how many watts the charger supplies and the Mac uses, each with its own pulse of current.
+
+**Clock** adds a clock for any time zone. Click it to see that city's day: the real path of the sun from midnight to midnight, the moon in its actual phase, and where your local time falls on the same day.
+
+More widgets will follow.
+
+## Install
+
+Download the latest `.dmg` from [Releases](https://github.com/RacYang/wadang/releases), open it and drag Wadang to Applications. The app is signed with Developer ID and notarized by Apple.
+
+To replace the system battery icon, turn it off in System Settings › Control Center › Battery › Show in Menu Bar, then hold ⌘ and drag Wadang's icon where you want it. "Open at Login" is in the menu that opens on right-click.
+
+**Requirements:** macOS 26 or later. The interface is currently in Simplified Chinese only.
+
+## Privacy
+
+Wadang runs only on your Mac. It makes no network connections and collects nothing. It reads battery data from the system (IORegistry `AppleSmartBattery`) and stores only your chosen time zone and menu bar positions. It runs in the App Sandbox.
+
+## Build from source
+
+Open `Wadang/Wadang.xcodeproj` in Xcode 26 and run the `Wadang` scheme. Unit tests are in `WadangTests`. There are no third-party dependencies.
+
+`tools/render-*.sh` renders every icon state, the battery card and the clock card off screen into `build/render/`, which is handy for checking a visual change.
+
+The battery figures come from private IORegistry keys. A macOS update may rename or remove them; Wadang then falls back to showing only the charge level.
+
+## License
+
+[MIT](LICENSE) © 2026 RaCoo Yang

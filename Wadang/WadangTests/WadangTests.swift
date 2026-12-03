@@ -1,0 +1,277 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import Wadang
+
+/// Registry values captured on a MacBook Pro (M5 Pro, macOS 27.2.1) with a 35W adapter
+/// while the battery was draining under load.
+private func sample(batteryPower: UInt64 = 18446744073709513040, connected: Bool = true,
+                    percent: Int = 16, toFull: Int = 65535) -> [String: Any] {
+    [
+        "CurrentCapacity": NSNumber(value: percent),
+        "ExternalConnected": NSNumber(value: connected),
+        "FullyCharged": NSNumber(value: false),
+        "Voltage": NSNumber(value: 11089),
+        "AvgTimeToFull": NSNumber(value: toFull),
+        "PowerTelemetryData": ["SystemLoad": NSNumber(value: 71803), "SystemPowerIn": NSNumber(value: 33227)],
+        // On macOS 27 the raw capacities exist only inside BatteryData.
+        "BatteryData": [
+            "BatteryPower": NSNumber(value: batteryPower),
+            "AppleRawCurrentCapacity": NSNumber(value: 1033),
+            "AppleRawMaxCapacity": NSNumber(value: 6246),
+        ],
+    ]
+}
+
+private func status(_ props: [String: Any], lowPower: Bool = false) -> BatteryStatus {
+    let reading = BatteryReading.parse(props)!
+    return BatteryStatus(reading: reading, averagedBatteryWatts: reading.batteryWatts,
+                         averagedLoad: reading.systemLoadWatts, averagedAdapter: reading.adapterInWatts,
+                         lowPowerMode: lowPower)
+}
+
+@MainActor
+struct ParsingTests {
+    @Test func wrappedBatteryPowerReadsAsNegative() throws {
+        let reading = try #require(BatteryReading.parse(sample()))
+        #expect(abs(reading.batteryWatts! - -38.576) < 0.001)
+        #expect(reading.systemLoadWatts == 71.803)
+        #expect(reading.adapterInWatts == 33.227)
+        #expect(abs(reading.fullEnergyWh! - 69.26) < 0.01)
+    }
+
+    @Test func invalidTimeToFullIsDropped() throws {
+        #expect(try #require(BatteryReading.parse(sample())).systemMinutesToFull == nil)
+        #expect(try #require(BatteryReading.parse(sample(toFull: 95))).systemMinutesToFull == 95)
+    }
+
+    @Test func missingTelemetryLeavesPowerUnknown() throws {
+        var props = sample()
+        props["PowerTelemetryData"] = nil
+        props["BatteryData"] = nil
+        let reading = try #require(BatteryReading.parse(props))
+        #expect(reading.batteryWatts == nil)
+        #expect(reading.systemLoadWatts == nil)
+        #expect(status(props).flow == .pluggedIdle)
+        #expect(status(props).forecast == 0)
+    }
+
+    @Test func noChargeKeyMeansNoBattery() {
+        #expect(BatteryReading.parse([:]) == nil)
+    }
+}
+
+@MainActor
+struct StatusTests {
+    @Test func pluggedInButDraining() {
+        let s = status(sample())
+        #expect(s.flow == .pluggedDraining)
+        // 38.6W for half an hour is more than the 16% left, so the whole charge is forecast to go.
+        #expect(s.forecast == -0.16)
+        // 11.45Wh left at 38.6W.
+        #expect(s.minutesRemaining == 18)
+    }
+
+    @Test func charging() {
+        let s = status(sample(batteryPower: 19008, percent: 42, toFull: 95))
+        #expect(s.flow == .charging)
+        #expect(abs(s.forecast - 19.008 * 0.5 / 69.26) < 0.001)
+        #expect(s.minutesRemaining == 95)
+    }
+
+    @Test func chargingForecastStopsAtFull() {
+        let s = status(sample(batteryPower: 90000, percent: 90))
+        #expect(abs(s.forecast - 0.1) < 1e-9)
+    }
+
+    @Test func smallFlowIsIdle() {
+        let s = status(sample(batteryPower: 600, percent: 80))
+        #expect(s.flow == .pluggedIdle)
+        #expect(s.forecast == 0)
+        #expect(s.minutesRemaining == nil)
+    }
+
+    @Test func onBattery() {
+        let s = status(sample(batteryPower: UInt64(bitPattern: -14000), connected: false, percent: 62))
+        #expect(s.flow == .onBattery)
+        #expect(s.forecast < 0)
+    }
+}
+
+@MainActor
+struct LabelTests {
+    private func full(_ props: [String: Any]) -> [String: Any] {
+        var p = props
+        p["FullyCharged"] = NSNumber(value: true)
+        return p
+    }
+
+    @Test func pluggedStates() {
+        #expect(status(sample(batteryPower: 19200, percent: 42)).label == .charging)
+        #expect(status(sample(batteryPower: 3000, percent: 42)).label == .slowCharging)
+        #expect(status(sample(batteryPower: 0, percent: 80)).label == .chargingPaused)
+        #expect(status(full(sample(batteryPower: 0, percent: 100))).label == .charged)
+        #expect(status(sample()).label == .insufficientPower)
+    }
+
+    @Test func batteryStates() {
+        let drain = UInt64(bitPattern: -9000)
+        #expect(status(sample(batteryPower: drain, connected: false, percent: 63)).label == nil)
+        #expect(status(sample(batteryPower: drain, connected: false, percent: 10)).label == .lowBattery)
+        #expect(status(sample(batteryPower: drain, connected: false, percent: 18), lowPower: true).label == .lowPowerMode)
+    }
+
+    @Test func priority() {
+        let drain = UInt64(bitPattern: -9000)
+        // Low charge outranks Low Power Mode; a charger that cannot keep up outranks both.
+        #expect(status(sample(batteryPower: drain, connected: false, percent: 8), lowPower: true).label == .lowBattery)
+        #expect(status(sample(percent: 8), lowPower: true).label == .insufficientPower)
+        #expect(status(sample(batteryPower: 19200, percent: 42), lowPower: true).label == .lowPowerMode)
+    }
+
+    @Test func missingPowerShowsNoGuess() {
+        var props = sample(percent: 60)
+        props["BatteryData"] = nil
+        #expect(status(props).label == nil)
+    }
+
+    @Test func fullFlagNeedsThePlug() {
+        let drain = UInt64(bitPattern: -9000)
+        #expect(status(full(sample(batteryPower: drain, connected: false, percent: 100))).label == nil)
+    }
+}
+
+@MainActor
+struct IconTests {
+    @Test func drainingLosesWholeRemainingCharge() {
+        let icon = BatteryIcon(status: status(sample()))
+        #expect(icon.mark == .arrowOut)
+        #expect(icon.solidWidth == 0)
+        #expect(icon.lossWidth == 3.5) // 16% of 21pt, rounded to 0.5pt
+    }
+
+    @Test func tinyFlowStillVisible() {
+        let icon = BatteryIcon(status: status(sample(batteryPower: 1500, percent: 50)))
+        #expect(icon.mark == .arrowIn)
+        #expect(icon.gainWidth == BatteryIcon.minimumSegment)
+    }
+
+    @Test func gainNeverPassesFull() {
+        let icon = BatteryIcon(status: status(sample(batteryPower: 90000, percent: 90)))
+        #expect(icon.solidWidth + icon.gainWidth <= BatteryIcon.innerRect.width)
+    }
+
+    @Test func smallPowerChangesKeepTheSameIcon() {
+        let a = BatteryIcon(status: status(sample(batteryPower: 19000, percent: 42)))
+        let b = BatteryIcon(status: status(sample(batteryPower: 19200, percent: 42)))
+        #expect(a == b)
+    }
+
+    @Test func arrowsAreCentredInTheBattery() {
+        for mark in [BatteryIcon.Mark.arrowIn, .arrowOut] {
+            let xs = BatteryIcon.chevron(mark).map(\.x), ys = BatteryIcon.chevron(mark).map(\.y)
+            #expect(abs((xs.min()! + xs.max()!) / 2 - BatteryIcon.innerRect.midX) < 1e-9)
+            #expect(abs((ys.min()! + ys.max()!) / 2 - BatteryIcon.innerRect.midY) < 1e-9)
+        }
+    }
+
+    @Test func idleShowsPlug() {
+        #expect(BatteryIcon(status: status(sample(batteryPower: 0, percent: 80))).mark == .plug)
+    }
+}
+
+@MainActor
+struct RhythmTests {
+    @Test func supplyAndUseKeepTheirOwnTime() {
+        // 33W in, 71.8W used: two pulses, each paced by its own figure.
+        let plugged = PanelRhythm(status: status(sample(batteryPower: 19008, percent: 42)))
+        #expect(plugged.supplyInterval.map { abs($0 - (1 + 40 / 33.227)) < 1e-9 } == true)
+        #expect(plugged.useInterval == 1.8)
+        #expect(!plugged.useSweepsRing)
+        // On battery nothing comes in; the battery feeds the use pulse, which sweeps the ring.
+        let battery = PanelRhythm(status: status(sample(batteryPower: UInt64(bitPattern: -30000), connected: false, percent: 62)))
+        #expect(battery.supplyInterval == nil)
+        #expect(battery.useInterval == 1.8)
+        #expect(battery.useSweepsRing)
+    }
+
+    @Test func morePowerPulsesMoreOften() {
+        #expect(PanelRhythm.interval(14) > PanelRhythm.interval(30))
+        #expect(PanelRhythm.interval(1) == 6)
+        #expect(PanelRhythm.interval(200) == 1.8)
+        // A pulse always finishes its run before the next starts, even on the longest route.
+        #expect(PanelRhythm.interval(200) > PanelRhythm.travel(800))
+    }
+
+    @Test func pulseEasesAlongItsRoute() {
+        let travel = PanelRhythm.travel(650)
+        #expect(PanelRhythm.travel(150) == PanelRhythm.shortestTravel)
+        #expect(abs(PanelRhythm.arrival(0, travel: travel)) < 1e-12)
+        #expect(abs(PanelRhythm.arrival(1, travel: travel) - travel) < 1e-12)
+        #expect(abs(PanelRhythm.arrival(0.5, travel: travel) - travel / 2) < 1e-12)
+        // Quicker through the middle than at the ends.
+        #expect(PanelRhythm.arrival(0.6, travel: travel) - PanelRhythm.arrival(0.4, travel: travel)
+                < PanelRhythm.arrival(0.2, travel: travel) - PanelRhythm.arrival(0, travel: travel))
+    }
+
+    @Test func spotsFlareAsThePulseArrivesThenFade() {
+        let arrive = PanelRhythm.arrival(0.5, travel: 1.3)
+        #expect(abs(PanelRhythm.glow(at: 0.5, age: arrive, travel: 1.3) - 1) < 1e-9)
+        #expect(PanelRhythm.glow(at: 0.5, age: arrive + 1, travel: 1.3) < 0.15)
+        #expect(PanelRhythm.glow(at: 0.5, age: arrive - 0.3, travel: 1.3) < 0.01)
+    }
+
+    @Test func changingWattsNeverRestartsAPulseOnItsWay() {
+        var schedule = PulseSchedule()
+        // The first pulse leaves as the card shows.
+        schedule.advance(to: 100, interval: 3)
+        #expect(schedule.launches == [100])
+        // Power jumps mid-run: the pulse on its way keeps its start, and the next leaves at the
+        // new pace counted from it.
+        schedule.advance(to: 101, interval: 1.8)
+        #expect(schedule.launches == [100])
+        schedule.advance(to: 101.9, interval: 1.8)
+        #expect(schedule.launches == [100, 101.9])
+        // Power stops: no new pulse, the ones out finish and go.
+        schedule.advance(to: 104, interval: nil)
+        #expect(schedule.launches == [100, 101.9])
+        schedule.advance(to: 110, interval: nil)
+        #expect(schedule.launches.isEmpty)
+        // Power back: a pulse leaves at once, since the last one is long gone.
+        schedule.advance(to: 110.1, interval: 3)
+        #expect(schedule.launches == [110.1])
+    }
+}
+
+@MainActor
+struct TextAndAveragingTests {
+    @Test func timeLine() {
+        #expect(BatteryText.time(status(sample())) == "约 18 分钟后耗尽")
+        #expect(BatteryText.time(status(sample(batteryPower: 19200, percent: 42, toFull: 95))) == "约 1 小时 35 分钟后充满")
+        #expect(BatteryText.time(status(sample(batteryPower: 0, percent: 80))) == nil)
+    }
+
+    @Test func durations() {
+        #expect(BatteryText.duration(18) == "18 分钟")
+        #expect(BatteryText.duration(80) == "1 小时 20 分钟")
+        #expect(BatteryText.duration(120) == "2 小时")
+    }
+
+    @Test func everyLabelIsFourCharacters() {
+        let all: [BatteryStatus.Label] = [.lowBattery, .insufficientPower, .lowPowerMode, .charged,
+                                          .slowCharging, .charging, .chargingPaused]
+        #expect(all.allSatisfy { BatteryText.label($0).count == 4 })
+    }
+
+    @Test func averagerDropsOldSamples() {
+        var avg = PowerAverager(window: 10)
+        let reading = BatteryReading.parse(sample(batteryPower: 10000))!
+        var other = reading
+        other.batteryWatts = 30
+        avg.add(reading, at: 0)
+        avg.add(other, at: 5)
+        #expect(avg.battery == 20)
+        avg.add(other, at: 12)
+        #expect(avg.battery == 30)
+    }
+}
