@@ -148,9 +148,9 @@ private struct Dial: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// When each pulse set off, per stream, kept across frames so a change in watts only spaces
-    /// out the pulses still to come and never restarts one on its way.
-    @State private var schedules = Schedules()
+    /// When each pulse set off, kept across frames so a change in watts only spaces out the
+    /// pulses still to come and never restarts one on its way.
+    @State private var schedule = Schedule()
 
     /// Runs only while the card is on screen; with Reduce Motion on, it holds still.
     var body: some View {
@@ -158,18 +158,14 @@ private struct Dial: View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still)) { timeline in
             let rhythm = PanelRhythm(status: status)
             let current: Current? = {
+                guard rhythm.interval != nil else { return nil }
                 if still {
-                    // A still render shows each pulse `moment` seconds into its run.
-                    return moment.map {
-                        Current(rhythm: rhythm, center: center, supply: rhythm.supplyInterval == nil ? [] : [0],
-                                use: rhythm.useInterval == nil ? [] : [0], time: $0)
-                    }
+                    // A still render shows the pulse `moment` seconds into its run.
+                    return moment.map { Current(rhythm: rhythm, center: center, launches: [0], time: $0) }
                 }
                 let time = timeline.date.timeIntervalSinceReferenceDate
-                schedules.supply.advance(to: time, interval: rhythm.supplyInterval)
-                schedules.use.advance(to: time, interval: rhythm.useInterval)
-                return Current(rhythm: rhythm, center: center, supply: schedules.supply.launches,
-                               use: schedules.use.launches, time: time)
+                schedule.pulses.advance(to: time, interval: rhythm.interval)
+                return Current(rhythm: rhythm, center: center, launches: schedule.pulses.launches, time: time)
             }()
             Canvas { ctx, size in
                 drawCord(&ctx, height: size.height, current: current)
@@ -179,65 +175,46 @@ private struct Dial: View {
         }
     }
 
-    /// Holds the schedules by reference, so advancing them while drawing does not redraw the view.
-    private final class Schedules {
-        var supply = PulseSchedule()
-        var use = PulseSchedule()
+    /// Holds the schedule by reference, so advancing it while drawing does not redraw the view.
+    private final class Schedule {
+        var pulses = PulseSchedule()
     }
 
-    /// The current at one moment, as two pulses that keep their own time. The supply pulse runs up
-    /// the cable into the plug and round the ring from its 0% end to its full end; the use pulse
-    /// runs down the use line, sweeping the ring first when the battery is the source.
+    /// The current at one moment. One route laid end to end: up the cable into the plug, round the
+    /// ring from its 0% end to its full end, then down the use line. On battery the route starts
+    /// at the ring. Places on it are distances from its start.
     struct Current {
-        private let supply: Stream?
-        private let use: Stream?
+        private let ages: [Double]
+        private let length: CGFloat
+        /// Where the ring starts on the route: past the cable, or at once on battery.
+        private let ringStart: CGFloat
         /// The cable's length up to the plug's face, in points.
         let cableLength: CGFloat
 
-        /// One pulse route, laid end to end from its parts; places on it are distances from its start.
-        private struct Stream {
-            let ages: [Double]
-            let travel: Double
-            let length: CGFloat
-
-            init?(launches: [Double], time: Double, length: CGFloat) {
-                guard !launches.isEmpty else { return nil }
-                ages = launches.map { time - $0 }
-                travel = PanelRhythm.travel(Double(length))
-                self.length = length
-            }
-
-            func glow(_ distance: CGFloat) -> Double {
-                let fraction = Double(distance / length)
-                return ages.reduce(0) { max($0, PanelRhythm.glow(at: fraction, age: $1, travel: travel)) }
-            }
-        }
-
-        init(rhythm: PanelRhythm, center: CGPoint, supply: [Double], use: [Double], time: Double) {
+        init(rhythm: PanelRhythm, center: CGPoint, launches: [Double], time: Double) {
             // Every line reaches below the card, whose height is fixed; the use line mirrors the cable.
             let line = Dial.length(of: Dial.cableRoute(center: center, height: Card.size.height))
             cableLength = line
-            self.supply = Stream(launches: supply, time: time, length: line + Self.ringLength)
-            self.use = Stream(launches: use, time: time, length: line + (rhythm.useSweepsRing ? Self.ringLength : 0))
-            useSweepsRing = rhythm.useSweepsRing
+            ringStart = rhythm.fromAdapter ? line : 0
+            length = ringStart + Self.ringLength + line
+            ages = launches.map { time - $0 }
         }
 
-        private let useSweepsRing: Bool
         private static let ringLength = Dial.ringRadius * CGFloat(Dial.end - Dial.start)
 
+        private func glow(_ distance: CGFloat) -> Double {
+            let fraction = Double(distance / length)
+            return ages.reduce(0) { max($0, PanelRhythm.glow(at: fraction, age: $1)) }
+        }
+
         /// On the cable, `distance` up from its bottom end.
-        func cable(_ distance: CGFloat) -> Double { supply?.glow(distance) ?? 0 }
+        func cable(_ distance: CGFloat) -> Double { ringStart > 0 ? glow(distance) : 0 }
 
         /// On the ring, `distance` round it from the 0% end.
-        func ring(_ distance: CGFloat) -> Double {
-            max(supply?.glow(cableLength + distance) ?? 0, useSweepsRing ? use?.glow(distance) ?? 0 : 0)
-        }
+        func ring(_ distance: CGFloat) -> Double { glow(ringStart + distance) }
 
         /// On the use line, `distance` down from the ring's full end.
-        func useLine(_ distance: CGFloat) -> Double {
-            use?.glow((useSweepsRing ? Self.ringLength : 0) + distance) ?? 0
-        }
-
+        func useLine(_ distance: CGFloat) -> Double { glow(ringStart + Self.ringLength + distance) }
     }
 
     /// A MagSafe 3 plug snapped onto the 0% end of the ring, the way it sits on the left side of a

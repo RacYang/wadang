@@ -182,43 +182,38 @@ struct IconTests {
 
 @MainActor
 struct RhythmTests {
-    @Test func supplyAndUseKeepTheirOwnTime() {
-        // 33W in, 71.8W used: two pulses, each paced by its own figure.
+    @Test func onePulseRunsTheWholeCircuit() {
+        // Plugged in, 33W in: the pulse comes up the cable, paced by the supply.
         let plugged = PanelRhythm(status: status(sample(batteryPower: 19008, percent: 42)))
-        #expect(plugged.supplyInterval.map { abs($0 - (1 + 40 / 33.227)) < 1e-9 } == true)
-        #expect(plugged.useInterval == 1.8)
-        #expect(!plugged.useSweepsRing)
-        // On battery nothing comes in; the battery feeds the use pulse, which sweeps the ring.
+        #expect(plugged.fromAdapter)
+        #expect(plugged.interval.map { abs($0 - (1 + 40 / 33.227)) < 1e-9 } == true)
+        // On battery nothing comes in: the pulse starts in the ring, paced by what the Mac uses.
         let battery = PanelRhythm(status: status(sample(batteryPower: UInt64(bitPattern: -30000), connected: false, percent: 62)))
-        #expect(battery.supplyInterval == nil)
-        #expect(battery.useInterval == 1.8)
-        #expect(battery.useSweepsRing)
+        #expect(!battery.fromAdapter)
+        #expect(battery.interval == 1.8)
     }
 
     @Test func morePowerPulsesMoreOften() {
         #expect(PanelRhythm.interval(14) > PanelRhythm.interval(30))
         #expect(PanelRhythm.interval(1) == 6)
         #expect(PanelRhythm.interval(200) == 1.8)
-        // A pulse always finishes its run before the next starts, even on the longest route.
-        #expect(PanelRhythm.interval(200) > PanelRhythm.travel(800))
+        // A pulse always finishes its run before the next starts.
+        #expect(PanelRhythm.interval(200) > PanelRhythm.travel)
     }
 
     @Test func pulseEasesAlongItsRoute() {
-        let travel = PanelRhythm.travel(650)
-        #expect(PanelRhythm.travel(150) == PanelRhythm.shortestTravel)
-        #expect(abs(PanelRhythm.arrival(0, travel: travel)) < 1e-12)
-        #expect(abs(PanelRhythm.arrival(1, travel: travel) - travel) < 1e-12)
-        #expect(abs(PanelRhythm.arrival(0.5, travel: travel) - travel / 2) < 1e-12)
-        // Quicker through the middle than at the ends.
-        #expect(PanelRhythm.arrival(0.6, travel: travel) - PanelRhythm.arrival(0.4, travel: travel)
-                < PanelRhythm.arrival(0.2, travel: travel) - PanelRhythm.arrival(0, travel: travel))
+        #expect(abs(PanelRhythm.arrival(0)) < 1e-12)
+        #expect(abs(PanelRhythm.arrival(1) - PanelRhythm.travel) < 1e-12)
+        #expect(abs(PanelRhythm.arrival(0.5) - PanelRhythm.travel / 2) < 1e-12)
+        // Quicker round the ring than up the cable or down the use line.
+        #expect(PanelRhythm.arrival(0.6) - PanelRhythm.arrival(0.4) < PanelRhythm.arrival(0.2) - PanelRhythm.arrival(0))
     }
 
     @Test func spotsFlareAsThePulseArrivesThenFade() {
-        let arrive = PanelRhythm.arrival(0.5, travel: 1.3)
-        #expect(abs(PanelRhythm.glow(at: 0.5, age: arrive, travel: 1.3) - 1) < 1e-9)
-        #expect(PanelRhythm.glow(at: 0.5, age: arrive + 1, travel: 1.3) < 0.15)
-        #expect(PanelRhythm.glow(at: 0.5, age: arrive - 0.3, travel: 1.3) < 0.01)
+        let arrive = PanelRhythm.arrival(0.5)
+        #expect(abs(PanelRhythm.glow(at: 0.5, age: arrive) - 1) < 1e-9)
+        #expect(PanelRhythm.glow(at: 0.5, age: arrive + 1) < 0.15)
+        #expect(PanelRhythm.glow(at: 0.5, age: arrive - 0.3) < 0.01)
     }
 
     @Test func changingWattsNeverRestartsAPulseOnItsWay() {
