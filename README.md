@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/icon.png" width="128" alt="Wadang app icon: a round tile end of paper tape with four scrolls"></p>
+
 # Wadang 瓦当
 
 English · [简体中文](README.zh-Hans.md)

@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/icon.png" width="128" alt="瓦当图标：纸胶带贴成的圆形瓦当，四个卷涡"></p>
+
 # 瓦当 Wadang
 
 [English](README.md) · 简体中文

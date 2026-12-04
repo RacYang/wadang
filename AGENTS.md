@@ -20,6 +20,7 @@ A macOS menu bar app with small widgets: a battery item that replaces the system
 - Parsing, smoothing, state, rhythm and astronomy live in types that do not import AppKit, covered by `WadangTests` (Swift Testing). Run them before every commit.
 - `tools/render-{icons,panel,clock}.sh` render every state off screen into `build/render/`. Use them to check any visual change before and after.
 - UI strings are Simplified Chinese and hard-coded for now.
+- The app icon is `Wadang/Wadang/AppIcon.icon` (Icon Composer). Glass, specular, shadow and translucency are off; layers swap per appearance with `hidden-specializations`. Its layer PNGs are generated outside this repo: regenerate them, do not edit by hand. `docs/images/icon.png` is its `ictool` Default export at 256 px.
 
 ## Release
 
