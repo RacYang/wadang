@@ -275,3 +275,16 @@ struct TextAndAveragingTests {
         #expect(avg.battery == 30)
     }
 }
+
+/// Finder, Login Items and Activity Monitor read the app's name from the localized InfoPlist.strings.
+/// A key with no value for a language compiles to the key itself ("CFBundleDisplayName").
+struct AppNameTests {
+    @Test(arguments: [("en", "Wadang"), ("zh-Hans", "瓦当")])
+    func nameIsLocalized(language: String, name: String) throws {
+        let url = try #require(Bundle.main.url(forResource: "InfoPlist", withExtension: "strings",
+                                               subdirectory: nil, localization: language))
+        let table = try #require(NSDictionary(contentsOf: url) as? [String: String])
+        #expect(table["CFBundleDisplayName"] == name)
+        #expect(table["CFBundleName"] == name)
+    }
+}
