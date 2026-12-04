@@ -19,6 +19,7 @@ func field(_ text: String) -> some View {
 }
 
 let cases: [(String, AnyView)] = [
+    ("上海 16:33 · 本地 00:33", AnyView(ClockSunContent(now: Date(timeIntervalSince1970: 1_796_373_180), zone: .fixed(zone("Asia/Shanghai")), system: la))),
     ("跟随系统 · 06:50 黎明", AnyView(ClockSunContent(now: afternoon.addingTimeInterval(-26100), zone: .system, system: la))),
     ("跟随系统 · 14:05", AnyView(ClockSunContent(now: afternoon, zone: .system, system: la))),
     ("上海 17:26 · 月亮", AnyView(ClockSunContent(now: Date(timeIntervalSince1970: 1_796_289_960), zone: .fixed(zone("Asia/Shanghai")), system: la))),
