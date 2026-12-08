@@ -5,7 +5,7 @@ A macOS menu bar app with small widgets: a battery item that replaces the system
 ## Architecture
 
 - AppKit `NSStatusItem` shell (`StatusItem/StatusItemController.swift`); cards are SwiftUI `Canvas` views inside a `TimelineView`, shown in a borderless panel (`Card.swift`). Animation stops while a card is hidden or Reduce Motion is on.
-- macOS 26 minimum, `LSUIElement` (no Dock icon), App Sandbox and Hardened Runtime on, no entitlements beyond the sandbox, no third-party dependencies. Launch at login uses `SMAppService`.
+- macOS 26 minimum, `LSUIElement` (no Dock icon), App Sandbox and Hardened Runtime on, the only extra entitlement is outgoing network for the update check, no third-party dependencies. Launch at login uses `SMAppService`.
 - Each status item sets an `autosaveName` so macOS remembers its position. The battery item belongs where the system battery icon was.
 - No numbers in the menu bar except the clock's time. Exact figures live in the cards.
 
@@ -13,6 +13,7 @@ A macOS menu bar app with small widgets: a battery item that replaces the system
 
 - Battery: IORegistry `AppleSmartBattery` (`PowerTelemetryData`, `BatteryData`) in `Battery/BatteryReader.swift`. These keys are private and may change with any macOS update: when a value is missing, fall back to the charge level alone; never crash or show a wrong number. Discharge power is a wrapped 64-bit unsigned value; read it as `Int64`.
 - Sampled every 2 s, power averaged over 10 s (`PowerAverager`). The menu bar icon redraws only when its shape changes.
+- Updates (`Update/`): once a day (last success stored under `updateLastCheck`, `NSBackgroundActivityScheduler` wakes about hourly to see whether it is due) and from the menu, ask `api.github.com/repos/RacYang/wadang/releases/latest` (60 unauthenticated requests an hour per IP; drafts and pre-releases never come back). A newer release only changes the right-click menu item to "下载 x.y.z…" with a badge; the menu bar icons never change. The sandboxed app cannot replace itself, so the item opens the release's dmg in the browser. Releases must keep tags `v<MARKETING_VERSION>` and attach the `.dmg`.
 - Clock: sun position from the NOAA low-precision formulas (`Clock/Sun.swift`), moon from the Astronomical Almanac low-precision series (`Clock/Moon.swift`), city coordinates from the system tz database (`/usr/share/zoneinfo/zone.tab`, links resolved via `tzdata.zi`). The chosen zone is stored under `clockTimeZone`; an unknown or missing id means follow the system.
 
 ## Code and tests

@@ -100,10 +100,12 @@ final class StatusItemController: NSObject {
     }
 }
 
-/// The app menu shared by every item: one settings entry for the item, then login and quit.
+/// The app menu shared by every item: one settings entry for the item, login, updates, then quit.
 @MainActor
 final class AppMenu: NSObject {
     private static let shared = AppMenu()
+    /// Set once at launch; the menu is rebuilt on every open, so it always shows the current state.
+    static var updater: Updater?
 
     static func make(settingsTitle: String, settingsURL: String) -> NSMenu {
         let menu = NSMenu()
@@ -113,6 +115,17 @@ final class AppMenu: NSObject {
         let login = menu.addItem(withTitle: "登录时打开", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         login.target = shared
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        if let updater {
+            if let release = updater.available {
+                let item = menu.addItem(withTitle: "下载 \(release.version)…", action: #selector(downloadUpdate), keyEquivalent: "")
+                item.target = shared
+                item.badge = NSMenuItemBadge(string: "新版本")
+            } else if updater.isChecking {
+                menu.addItem(withTitle: "正在检查更新…", action: nil, keyEquivalent: "")
+            } else {
+                menu.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "").target = shared
+            }
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return menu
@@ -122,6 +135,14 @@ final class AppMenu: NSObject {
         if let link = sender.representedObject as? String, let url = URL(string: link) {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    @objc private func checkForUpdates() {
+        Self.updater?.checkNow()
+    }
+
+    @objc private func downloadUpdate() {
+        if let updater = Self.updater, let release = updater.available { updater.download(release) }
     }
 
     @objc private func toggleLaunchAtLogin() {

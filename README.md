@@ -25,13 +25,13 @@ More widgets will follow.
 
 Download the latest `.dmg` from [Releases](https://github.com/RacYang/wadang/releases), open it and drag Wadang to Applications. The app is signed with Developer ID and notarized by Apple.
 
-To replace the system battery icon, turn it off in System Settings › Control Center › Battery › Show in Menu Bar, then hold ⌘ and drag Wadang's icon where you want it. "Open at Login" is in the menu that opens on right-click.
+To replace the system battery icon, turn it off in System Settings › Control Center › Battery › Show in Menu Bar, then hold ⌘ and drag Wadang's icon where you want it. "Open at Login" and "Check for Updates" (检查更新…) are in the menu that opens on right-click. When a newer version is out, that item turns into a download link for its dmg; open it and drag the new Wadang over the old one.
 
 **Requirements:** macOS 26 or later. The interface is currently in Simplified Chinese only.
 
 ## Privacy
 
-Wadang runs only on your Mac. It makes no network connections and collects nothing. It reads battery data from the system (IORegistry `AppleSmartBattery`) and stores only your chosen time zone and menu bar positions. It runs in the App Sandbox.
+Wadang runs on your Mac and collects nothing. Its only network request is a check for a newer release: once a day, and when you choose "检查更新…", it asks the GitHub API for the latest release of this repository, with no account, identifier or usage data; the request carries only the app version and the usual browser-style headers. It reads battery data from the system (IORegistry `AppleSmartBattery`) and stores only your chosen time zone, menu bar positions and the last update check. It runs in the App Sandbox.
 
 ## Build from source
 
