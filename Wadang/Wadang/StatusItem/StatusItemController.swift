@@ -94,9 +94,12 @@ final class StatusItemController: NSObject {
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
     }
 
+    /// Lets the system place the menu as for any menu bar item: just below the bar, aligned with
+    /// the item. The menu is attached only while it is open, so a left click still opens the card.
     private func showMenu() {
-        guard let button = item.button else { return }
-        menu().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
+        item.menu = menu()
+        item.button?.performClick(nil)
+        item.menu = nil
     }
 }
 
