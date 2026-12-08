@@ -37,7 +37,7 @@ final class BatteryCardMode {
 ///
 /// Tapping the use figure turns the same ring into where the power goes (`UseRing`): the ticks
 /// change over one by one from the 0% end, the middle changes from the charge to the Mac's use,
-/// and the apps come in last, each inside its own run of ticks.
+/// and the labels come in last, each inside its own run of ticks.
 struct BatteryPanelContent: View, Animatable {
     let status: BatteryStatus?
     /// Off while the card is hidden, and for still renders.
@@ -178,9 +178,10 @@ private struct FootFigure: View {
     }
 }
 
-/// The middle and the apps when the ring shows where the power goes: the Mac's use as large as the
-/// charge was, and each app's icon and watts just inside its run of ticks. They come in after the
-/// ticks have changed over.
+/// The middle and the labels when the ring shows where the power goes: the Mac's use as large as
+/// the charge was, each app's icon and watts just inside its run of ticks, and the screen and
+/// system named with their watts, so the ring says what it is even with no app in it. They come in
+/// after the ticks have changed over.
 private struct UseFace: View {
     let use: UseRing
     let center: CGPoint
@@ -188,7 +189,7 @@ private struct UseFace: View {
 
     var body: some View {
         let middle = max(0, 2 * shown - 1)
-        let apps = min(1, max(0, (shown - 0.55) / 0.45))
+        let labels = min(1, max(0, (shown - 0.55) / 0.45))
         ZStack {
             VStack(spacing: 4) {
                 // Whole watts, as under the use line.
@@ -210,15 +211,12 @@ private struct UseFace: View {
             }
             .position(x: center.x, y: center.y + 4)
             .opacity(middle)
-            // Before any app is measured the ring is all rest, and says nothing more than the middle.
-            if use.runs.contains(where: { $0.group != nil }) {
-                ForEach(Array(Self.labelAngles(use).enumerated()), id: \.offset) { i, angle in
-                    let radius: CGFloat = 78
+            ForEach(Array(Self.labelAngles(use).enumerated()), id: \.offset) { i, angle in
+                    let radius: CGFloat = 80
                     label(use.runs[i])
                         .position(x: center.x + radius * CGFloat(cos(angle)), y: center.y + radius * CGFloat(sin(angle)) + 5)
-                }
-                .opacity(apps)
             }
+            .opacity(labels)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.spoken(use))
@@ -234,7 +232,7 @@ private struct UseFace: View {
         } else {
             VStack(spacing: 2) {
                 figure(run.watts, dim: true)
-                Text("其余").font(.system(size: 9.5, weight: .medium)).foregroundStyle(.white.opacity(0.3))
+                Text(Self.restName).font(.system(size: 9.5, weight: .medium)).foregroundStyle(.white.opacity(0.3))
             }
         }
     }
@@ -247,21 +245,35 @@ private struct UseFace: View {
             .fixedSize()
     }
 
+    static let restName = "屏幕与系统"
+
     /// Whole watts from 10 up, one decimal below.
     static func watts(_ w: Double) -> String {
         w >= 9.95 ? "\(Int(w.rounded()))" : String(format: "%.1f", w)
     }
 
     /// Each label at the middle of its run, pushed along the ring where runs are too short for the
-    /// labels to stand apart.
+    /// labels to stand apart. Labels keep clear of the plug at the 0% end and of the middle's hung
+    /// W on the right, where a label would touch it.
     static func labelAngles(_ use: UseRing) -> [Double] {
         let span = Dial.end - Dial.start
-        let gap = 0.42  // about 31pt apart at the labels' radius
+        let gap = 0.56  // about 45pt apart at the labels' radius
+        let clearOfPlug = Dial.start + 0.4
+        let besideW = (2 * Double.pi - 0.8)...(2 * Double.pi + 0.4)
         var angles = use.runs.map { run in
             Dial.start + span * (Double(run.start) + Double(run.count) / 2) / Double(Dial.ticks)
         }
+        if let first = angles.first, first < clearOfPlug { angles[0] = clearOfPlug }
         for i in angles.indices.dropFirst() where angles[i] - angles[i - 1] < gap {
             angles[i] = angles[i - 1] + gap
+        }
+        // Out of the W's way: up above it, unless it is the last label and nearer below.
+        for i in angles.indices where besideW.contains(angles[i]) {
+            let below = i == angles.count - 1 && besideW.upperBound - angles[i] < angles[i] - besideW.lowerBound
+            angles[i] = below ? besideW.upperBound : besideW.lowerBound
+        }
+        for i in angles.indices.dropLast().reversed() where angles[i + 1] - angles[i] < gap {
+            angles[i] = angles[i + 1] - gap
         }
         if let last = angles.last, last > Dial.end - 0.2 {
             let shift = last - (Dial.end - 0.2)
@@ -272,7 +284,7 @@ private struct UseFace: View {
 
     static func spoken(_ use: UseRing) -> String {
         let parts = use.runs.map { run in
-            "\(run.group.map(AppLabel.name) ?? "其余") \(watts(run.watts)) 瓦"
+            "\(run.group.map(AppLabel.name) ?? restName) \(watts(run.watts)) 瓦"
         }
         return "用电 \(watts(use.load)) 瓦：" + parts.joined(separator: "，")
     }
@@ -539,7 +551,7 @@ private struct Dial: View {
         let forecastTicks = Int((abs(status.forecast) * Double(n)).rounded())
         let f = min(status.forecast < 0 ? lit : n - lit, max(status.forecast == 0 ? 0 : 1, forecastTicks))
 
-        // The use face: which run each tick belongs to, and whether that run is the rest.
+        // The use face: which run each tick belongs to, and whether that run is the screen and system.
         var runOf: [Int: Bool] = [:]
         if let use {
             for run in use.runs { for i in run.start..<(run.start + run.count) { runOf[i] = run.group == nil } }
@@ -593,7 +605,7 @@ private struct Dial: View {
         for (tick, opacity) in empty {
             ctx.stroke(tick, with: .color(.white.opacity(0.16 * opacity)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
         }
-        // The rest of the Mac: lit, but quieter than the apps and without their glow.
+        // The screen and system: lit, but quieter than the apps and without their glow.
         for (tick, opacity) in dim {
             ctx.stroke(tick, with: .color(.white.opacity(0.28 * opacity)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
         }

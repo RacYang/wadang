@@ -1,11 +1,14 @@
 import Foundation
 
-/// The dial's ring turned from charge to where the power goes: the apps using the most each take
-/// a run of lit ticks in proportion to their watts, one empty tick between runs, and the rest of
-/// the Mac (screen, graphics, system, other apps) a dim run at the far end.
+/// The dial's ring turned from charge to where the power goes, at the true scale of the whole Mac:
+/// the apps using the most each take a run of lit ticks in proportion to their share of the Mac's
+/// total, at least one tick each, one empty tick between runs; the screen and system (graphics,
+/// memory, root and system processes, apps too small to show) take a dim run at the far end.
+/// Apps' CPU power is usually a few percent of the whole, so on a quiet Mac the apps are a few
+/// ticks by the plug and most of the ring is the screen and system.
 nonisolated struct UseRing: Equatable, Sendable {
     struct Run: Equatable, Sendable {
-        /// The app this run belongs to; nil for the rest of the Mac.
+        /// The app this run belongs to; nil for the screen and system.
         let group: AppGroup?
         let watts: Double
         /// The first tick, counted from the ring's 0% end, and how many ticks.
@@ -14,8 +17,7 @@ nonisolated struct UseRing: Equatable, Sendable {
     }
 
     static let shownApps = 3
-    static let smallestShare = 1.0 / 30
-    /// Below this the rest is not worth a run of its own.
+    /// Below this the screen and system are not worth a run of their own.
     static let restFloor = 0.05
 
     /// What the whole Mac uses, the figure in the middle.
@@ -24,13 +26,12 @@ nonisolated struct UseRing: Equatable, Sendable {
 
     /// `apps` highest first, as `AppPowerMonitor` gives them. The apps' CPU power is measured
     /// as it happens while the Mac's total is averaged and refreshed less often, so they can add
-    /// up to more than the total for a moment: then the rest is nothing and the apps share the ring.
+    /// up to more than the total for a moment: then there is no screen and system run and the
+    /// apps share the ring.
     init(load: Double, apps: [(group: AppGroup, watts: Double)], ticks: Int = 60) {
         self.load = load
-        // An app under a thirtieth of the whole (two ticks) has no room for its label: it stays in the rest.
-        let top = apps.prefix(Self.shownApps)
-        let measured = max(load, top.reduce(0) { $0 + $1.watts })
-        let shown = top.filter { measured > 0 && $0.watts / measured >= Self.smallestShare }
+        // The system's own processes have no app to show: they stay in the screen and system.
+        let shown = apps.filter { $0.group != .system && $0.watts > 0 }.prefix(Self.shownApps)
         let appTotal = shown.reduce(0) { $0 + $1.watts }
         let rest = max(0, load - appTotal)
         var parts: [(AppGroup?, Double)] = shown.map { ($0.group, $0.watts) }
@@ -38,7 +39,7 @@ nonisolated struct UseRing: Equatable, Sendable {
         let whole = appTotal + (parts.last?.0 == nil ? rest : 0)
         let usable = ticks - (parts.count - 1)
         guard whole > 0, usable >= parts.count else {
-            // Nothing measured yet: the whole ring is the rest.
+            // Nothing measured yet: the whole ring is the screen and system.
             runs = [Run(group: nil, watts: rest, start: 0, count: ticks)]
             return
         }

@@ -20,7 +20,7 @@ enum AppLabel {
         case .tool(let name):
             found = (name, NSWorkspace.shared.icon(for: .unixExecutable))
         case .system:
-            found = ("其余", NSImage())
+            found = ("屏幕与系统", NSImage())
         }
         cache[group] = found
         return found

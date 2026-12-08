@@ -90,25 +90,26 @@ MainActor.assumeIsolated {
     try! NSBitmapImageRep(cgImage: filmRenderer.cgImage!).representation(using: .png, properties: [:])!.write(to: filmOut)
     print(filmOut.path)
 
-    // The ring turned to where the power goes: the turn on battery, then charging, with one app
-    // far ahead, before any app is measured, and with the apps above the Mac's total.
+    // The ring turned to where the power goes, with apps' CPU power as measured on a real Mac: the
+    // turn on a quiet Mac on battery, then charging, a compile, before any app is measured, and
+    // with the apps above the Mac's total.
     let terminal = AppGroup.app("/System/Applications/Utilities/Terminal.app")
     let music = AppGroup.app("/System/Applications/Music.app")
     let photos = AppGroup.app("/System/Applications/Photos.app")
-    let mixed: [(group: AppGroup, watts: Double)] = [(terminal, 4.6), (music, 2.1), (photos, 1.3), (.tool("ollama"), 0.6)]
-    let busy = status(props(power: -14_000, connected: false, percent: 63, load: 14_000, adapterIn: 0))
-    let heavy = status(props(power: -7_000, connected: true, percent: 41, load: 40_000, adapterIn: 33_000))
+    let quiet: [(group: AppGroup, watts: Double)] = [(terminal, 0.34), (music, 0.07), (.system, 0.06), (photos, 0.05)]
+    let busy = status(props(power: -11_000, connected: false, percent: 63, load: 11_000, adapterIn: 0))
+    let heavy = status(props(power: -9_000, connected: true, percent: 41, load: 42_000, adapterIn: 33_000))
     let light = status(props(power: -5_000, connected: false, percent: 63, load: 5_000, adapterIn: 0))
     func ring(_ s: BatteryStatus, _ apps: [(group: AppGroup, watts: Double)]) -> UseRing {
         UseRing(load: s.loadWatts!, apps: apps)
     }
     let uses: [(String, BatteryStatus, UseRing, Double)] = [
-        ("0.25", busy, ring(busy, mixed), 0.25),
-        ("0.5", busy, ring(busy, mixed), 0.5),
-        ("0.75", busy, ring(busy, mixed), 0.75),
-        ("用电池", busy, ring(busy, mixed), 1),
-        ("充电", charging, ring(charging, mixed), 1),
-        ("一个独大", heavy, ring(heavy, [(.tool("ollama"), 31), (music, 0.4), (photos, 0.2)]), 1),
+        ("0.25", busy, ring(busy, quiet), 0.25),
+        ("0.5", busy, ring(busy, quiet), 0.5),
+        ("0.75", busy, ring(busy, quiet), 0.75),
+        ("用电池", busy, ring(busy, quiet), 1),
+        ("充电", charging, ring(charging, quiet), 1),
+        ("编译", heavy, ring(heavy, [(terminal, 27.4), (.system, 1.7), (music, 0.18), (photos, 0.14)]), 1),
         ("还没测到", onBattery, ring(onBattery, []), 1),
         ("超过总数", light, ring(light, [(terminal, 4), (music, 2)]), 1),
     ]

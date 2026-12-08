@@ -114,11 +114,21 @@ struct UseRingTests {
         #expect(covered(ring) == 60)
     }
 
-    @Test func anAppTooSmallForItsLabelStaysInTheRest() {
+    @Test func aSmallAppStillGetsOneTickAtTrueScale() {
         let ring = UseRing(load: 40, apps: [(xcode, 31), (chrome, 1.5), (claude, 0.2)])
-        #expect(ring.runs.map(\.group) == [xcode, chrome, nil])
-        #expect(abs(ring.runs[2].watts - 7.5) < 1e-9)
-        #expect(ring.runs.map(\.count).allSatisfy { $0 >= 1 })
+        #expect(ring.runs.map(\.group) == [xcode, chrome, claude, nil])
+        #expect(ring.runs.map(\.count) == [44, 2, 1, 10])
+        #expect(ring.runs.map(\.start) == [0, 45, 48, 50])
+        #expect(abs(ring.runs[3].watts - 7.3) < 1e-9)
+        #expect(covered(ring) == 60)
+    }
+
+    /// Measured on a quiet Mac: 11W in all, the apps' CPU well under a watt.
+    @Test func aQuietMacIsAFewAppTicksAndTheScreenAndSystem() {
+        let ring = UseRing(load: 11.07, apps: [(claude, 0.34), (.system, 0.2), (chrome, 0.07)])
+        #expect(ring.runs.map(\.group) == [claude, chrome, nil])
+        #expect(ring.runs.map(\.count) == [2, 1, 55])
+        #expect(abs(ring.runs[2].watts - 10.66) < 1e-9)
         #expect(covered(ring) == 60)
     }
 
