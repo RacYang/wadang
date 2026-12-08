@@ -89,4 +89,50 @@ MainActor.assumeIsolated {
     let filmOut = URL(fileURLWithPath: CommandLine.arguments[2])
     try! NSBitmapImageRep(cgImage: filmRenderer.cgImage!).representation(using: .png, properties: [:])!.write(to: filmOut)
     print(filmOut.path)
+
+    // The ring turned to where the power goes: the turn on battery, then charging, with one app
+    // far ahead, before any app is measured, and with the apps above the Mac's total.
+    let terminal = AppGroup.app("/System/Applications/Utilities/Terminal.app")
+    let music = AppGroup.app("/System/Applications/Music.app")
+    let photos = AppGroup.app("/System/Applications/Photos.app")
+    let mixed: [(group: AppGroup, watts: Double)] = [(terminal, 4.6), (music, 2.1), (photos, 1.3), (.tool("ollama"), 0.6)]
+    let busy = status(props(power: -14_000, connected: false, percent: 63, load: 14_000, adapterIn: 0))
+    let heavy = status(props(power: -7_000, connected: true, percent: 41, load: 40_000, adapterIn: 33_000))
+    let light = status(props(power: -5_000, connected: false, percent: 63, load: 5_000, adapterIn: 0))
+    func ring(_ s: BatteryStatus, _ apps: [(group: AppGroup, watts: Double)]) -> UseRing {
+        UseRing(load: s.loadWatts!, apps: apps)
+    }
+    let uses: [(String, BatteryStatus, UseRing, Double)] = [
+        ("0.25", busy, ring(busy, mixed), 0.25),
+        ("0.5", busy, ring(busy, mixed), 0.5),
+        ("0.75", busy, ring(busy, mixed), 0.75),
+        ("用电池", busy, ring(busy, mixed), 1),
+        ("充电", charging, ring(charging, mixed), 1),
+        ("一个独大", heavy, ring(heavy, [(.tool("ollama"), 31), (music, 0.4), (photos, 0.2)]), 1),
+        ("还没测到", onBattery, ring(onBattery, []), 1),
+        ("超过总数", light, ring(light, [(terminal, 4), (music, 2)]), 1),
+    ]
+    let useGrid = VStack(spacing: 0) {
+        ForEach(0..<2, id: \.self) { row in
+            HStack(spacing: 0) {
+                ForEach(0..<4, id: \.self) { column in
+                    let item = uses[row * 4 + column]
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(item.0).font(.system(size: 11)).foregroundStyle(.white.opacity(0.3))
+                        BatteryPanelContent(status: item.1, use: item.2, useShown: item.3)
+                            .clipShape(RoundedRectangle(cornerRadius: Card.cornerRadius, style: .continuous))
+                    }
+                    .padding(20)
+                }
+            }
+        }
+    }
+    .background(Color(red: 0.07, green: 0.075, blue: 0.09))
+    let useRenderer = ImageRenderer(content: useGrid)
+    useRenderer.scale = 2
+    // App icons make the renderer go to extended range; the sheet is plain sRGB.
+    let useRep = NSBitmapImageRep(cgImage: useRenderer.cgImage!).converting(to: .sRGB, renderingIntent: .default)!
+    let useOut = URL(fileURLWithPath: CommandLine.arguments[3])
+    try! useRep.representation(using: .png, properties: [:])!.write(to: useOut)
+    print(useOut.path)
 }

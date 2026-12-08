@@ -8,18 +8,32 @@ final class BatteryStatusItem {
     private let controller: StatusItemController
     private var lastIcon: BatteryIcon?
 
-    init(monitor: BatteryMonitor) {
+    init(monitor: BatteryMonitor, appPower: AppPowerMonitor) {
         self.monitor = monitor
         let visibility = CardVisibility()
+        let mode = BatteryCardMode()
         controller = StatusItemController(
             autosaveName: "battery",
-            content: NSHostingView(rootView: BatteryPanel(monitor: monitor, visibility: visibility)),
+            content: NSHostingView(rootView: BatteryPanel(monitor: monitor, appPower: appPower, visibility: visibility, mode: mode)),
             menu: { AppMenu.make(settingsTitle: "电池设置…", settingsURL: "x-apple.systempreferences:com.apple.Battery-Settings.extension") })
         controller.onOpen = { [visibility] in
             monitor.refresh()
+            appPower.start()
             visibility.isShown = true
         }
-        controller.onClose = { [visibility] in visibility.isShown = false }
+        controller.onClose = { [visibility] in
+            visibility.isShown = false
+            appPower.stop()
+            // The next opening starts from the charge, without playing the turn back.
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { mode.showsUse = false }
+        }
+        controller.onEscape = {
+            guard mode.showsUse else { return false }
+            mode.showsUse = false
+            return true
+        }
         render()
         observe()
     }

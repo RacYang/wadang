@@ -15,7 +15,7 @@ A row of small, carefully drawn widgets for the macOS menu bar.
 
 ## Widgets
 
-**Battery** replaces the system battery icon and sits where it used to be. The icon shows not just the charge level but where it is heading: a short preview of the next half hour, with an arrow when charging. Click it for a dial with the charge level, time to full or empty, and how many watts the charger supplies and the Mac uses, each with its own pulse of current.
+**Battery** replaces the system battery icon and sits where it used to be. The icon shows not just the charge level but where it is heading: a short preview of the next half hour, with an arrow when charging. Click it for a dial with the charge level, time to full or empty, and how many watts the charger supplies and the Mac uses, each with its own pulse of current. Tap the watts used and the same ring turns into where the power goes: the apps using the most, each a run of the ring in proportion to its watts.
 
 **Clock** adds a clock for any time zone. Click it to see that city's day: the real path of the sun from midnight to midnight, the moon in its actual phase, and where your local time falls on the same day.
 
@@ -31,7 +31,7 @@ To replace the system battery icon, turn it off in System Settings › Control C
 
 ## Privacy
 
-Wadang runs on your Mac and collects nothing. Its only network request is a check for a newer release: once a day, and when you choose "检查更新…", it asks the GitHub API for the latest release of this repository, with no account, identifier or usage data; the request carries only the app version and the usual browser-style headers. It reads battery data from the system (IORegistry `AppleSmartBattery`) and stores only your chosen time zone, menu bar positions and the last update check. It runs in the App Sandbox.
+Wadang runs on your Mac and collects nothing. Its only network request is a check for a newer release: once a day, and when you choose "检查更新…", it asks the GitHub API for the latest release of this repository, with no account, identifier or usage data; the request carries only the app version and the usual browser-style headers. It reads battery data from the system (IORegistry `AppleSmartBattery`) and, while the battery card is open, how much CPU energy each of your own processes has used (`proc_pid_rusage`), to show which apps the power goes to; these figures stay on your Mac and are not stored. It stores only your chosen time zone, menu bar positions and the last update check. It does not run in the App Sandbox, because the sandbox does not let an app read other processes' energy use.
 
 ## Build from source
 

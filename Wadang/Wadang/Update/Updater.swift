@@ -3,7 +3,7 @@ import Foundation
 
 /// Checks GitHub once a day for a newer release, and on demand from the menu. A newer release
 /// shows up only in the menu ("下载 x.y.z…" with a badge); the menu bar icons do not change.
-/// The app cannot replace itself inside the sandbox, so "download" hands the dmg to the browser.
+/// Wadang does not install updates itself, so "download" hands the dmg to the browser.
 @MainActor
 @Observable
 final class Updater {

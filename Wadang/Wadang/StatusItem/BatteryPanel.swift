@@ -3,11 +3,27 @@ import SwiftUI
 /// The dropdown panel bound to live data.
 struct BatteryPanel: View {
     let monitor: BatteryMonitor
+    let appPower: AppPowerMonitor
     let visibility: CardVisibility
+    let mode: BatteryCardMode
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        BatteryPanelContent(status: monitor.status, animates: visibility.isShown)
+        let use = monitor.status?.loadWatts.map { UseRing(load: $0, apps: appPower.apps) }
+        BatteryPanelContent(status: monitor.status, animates: visibility.isShown, use: use,
+                            useShown: mode.showsUse ? 1 : 0) {
+            mode.showsUse.toggle()
+        }
+        .animation(reduceMotion ? nil : .timingCurve(0.37, 0, 0.63, 1, duration: 0.8), value: mode.showsUse)
     }
+}
+
+/// Which face the battery card shows: the charge, or where the power goes. Back to the charge
+/// whenever the card closes.
+@MainActor @Observable
+final class BatteryCardMode {
+    var showsUse = false
 }
 
 /// One dial drawn from a status snapshot, so every state can be rendered without live data.
@@ -18,20 +34,40 @@ struct BatteryPanel: View {
 /// the bottom edge glows on external power and is an empty 16% line on battery. What the adapter
 /// supplies sits by the cable; what the Mac uses sits across the card, since it does not come
 /// through the cable.
-struct BatteryPanelContent: View {
+///
+/// Tapping the use figure turns the same ring into where the power goes (`UseRing`): the ticks
+/// change over one by one from the 0% end, the middle changes from the charge to the Mac's use,
+/// and the apps come in last, each inside its own run of ticks.
+struct BatteryPanelContent: View, Animatable {
     let status: BatteryStatus?
     /// Off while the card is hidden, and for still renders.
     var animates = false
     /// For still renders: the moment of the pulse to draw, in seconds.
     var moment: Double? = nil
+    /// Where the power goes, when the Mac's use is known.
+    var use: UseRing? = nil
+    /// How far the ring has turned from the charge (0) to the use (1).
+    var useShown = 0.0
+    /// Tapping the use figure turns the ring; nil for still renders.
+    var onToggleUse: (() -> Void)? = nil
+
+    nonisolated var animatableData: Double {
+        get { useShown }
+        set { useShown = newValue }
+    }
 
     private let center = CGPoint(x: 150, y: 140)
 
     var body: some View {
         ZStack {
             if let status {
-                Dial(status: status, center: center, animates: animates, moment: moment)
+                Dial(status: status, center: center, animates: animates, moment: moment,
+                     use: use, useShown: use == nil ? 0 : useShown)
                 charge(status)
+                    .opacity(use == nil ? 1 : max(0, 1 - 2 * useShown))
+                if let use, useShown > 0 {
+                    UseFace(use: use, center: center, shown: useShown)
+                }
                 footer(status)
             } else {
                 Text("读不到电池数据")
@@ -92,19 +128,34 @@ struct BatteryPanelContent: View {
                 .position(x: inner / 2, y: y)
         }
         if let load = status.loadWatts {
-            FootFigure(watts: load, caption: "用电", alignment: .leading, dimmed: false)
-                .frame(width: inner, alignment: .leading)
-                .position(x: Card.size.width - inner / 2, y: y)
+            let turns = use != nil && onToggleUse != nil
+            let figure = FootFigure(watts: load, caption: "用电", alignment: .leading, dimmed: false,
+                                    turn: turns ? (useShown > 0.5 ? .back : .forward) : nil)
+            Group {
+                if turns, let onToggleUse {
+                    Button(action: onToggleUse) { figure.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(useShown > 0.5 ? "返回电量" : "各应用用电")
+                } else {
+                    figure
+                }
+            }
+            .frame(width: inner, alignment: .leading)
+            .position(x: Card.size.width - inner / 2, y: y)
         }
     }
 }
 
-/// A power figure over its caption, the unit faded so the number leads.
+/// A power figure over its caption, the unit faded so the number leads. A figure that turns the
+/// ring carries a small chevron after its caption, as the clock's city does.
 private struct FootFigure: View {
+    enum Turn { case forward, back }
+
     let watts: Double
     let caption: String
     let alignment: HorizontalAlignment
     let dimmed: Bool
+    var turn: Turn? = nil
 
     var body: some View {
         VStack(alignment: alignment, spacing: 1) {
@@ -112,11 +163,118 @@ private struct FootFigure: View {
                 .font(.system(size: 15, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(dimmed ? 0.24 : 0.85))
-            Text(caption)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.white.opacity(dimmed ? 0.16 : 0.38))
+            HStack(spacing: 3) {
+                Text(caption)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(dimmed ? 0.16 : 0.38))
+                if let turn {
+                    Image(systemName: turn == .forward ? "chevron.right" : "chevron.left")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.3))
+                }
+            }
         }
         .fixedSize()
+    }
+}
+
+/// The middle and the apps when the ring shows where the power goes: the Mac's use as large as the
+/// charge was, and each app's icon and watts just inside its run of ticks. They come in after the
+/// ticks have changed over.
+private struct UseFace: View {
+    let use: UseRing
+    let center: CGPoint
+    let shown: Double
+
+    var body: some View {
+        let middle = max(0, 2 * shown - 1)
+        let apps = min(1, max(0, (shown - 0.55) / 0.45))
+        ZStack {
+            VStack(spacing: 4) {
+                // Whole watts, as under the use line.
+                Text("\(Int(use.load.rounded()))")
+                    .font(.system(size: 64, weight: .semibold))
+                    .tracking(-1.5)
+                    .foregroundStyle(.white)
+                    .overlay(alignment: Alignment(horizontal: .trailing, vertical: .firstTextBaseline)) {
+                        Text("W")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .fixedSize()
+                            .alignmentGuide(.trailing) { $0[.leading] - 2 }
+                            .alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] + 0.7046 * 44 }
+                    }
+                Text("用电")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+            .position(x: center.x, y: center.y + 4)
+            .opacity(middle)
+            // Before any app is measured the ring is all rest, and says nothing more than the middle.
+            if use.runs.contains(where: { $0.group != nil }) {
+                ForEach(Array(Self.labelAngles(use).enumerated()), id: \.offset) { i, angle in
+                    let radius: CGFloat = 78
+                    label(use.runs[i])
+                        .position(x: center.x + radius * CGFloat(cos(angle)), y: center.y + radius * CGFloat(sin(angle)) + 5)
+                }
+                .opacity(apps)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.spoken(use))
+    }
+
+    @ViewBuilder
+    private func label(_ run: UseRing.Run) -> some View {
+        if let group = run.group {
+            VStack(spacing: 3) {
+                Image(nsImage: AppLabel.icon(group)).resizable().frame(width: 20, height: 20)
+                figure(run.watts, dim: false)
+            }
+        } else {
+            VStack(spacing: 2) {
+                figure(run.watts, dim: true)
+                Text("其余").font(.system(size: 9.5, weight: .medium)).foregroundStyle(.white.opacity(0.3))
+            }
+        }
+    }
+
+    private func figure(_ watts: Double, dim: Bool) -> some View {
+        Text("\(Text(Self.watts(watts)))\(Text("W").foregroundStyle(.white.opacity(dim ? 0.2 : 0.4)))")
+            .font(.system(size: 9.5, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(.white.opacity(dim ? 0.42 : 0.85))
+            .fixedSize()
+    }
+
+    /// Whole watts from 10 up, one decimal below.
+    static func watts(_ w: Double) -> String {
+        w >= 9.95 ? "\(Int(w.rounded()))" : String(format: "%.1f", w)
+    }
+
+    /// Each label at the middle of its run, pushed along the ring where runs are too short for the
+    /// labels to stand apart.
+    static func labelAngles(_ use: UseRing) -> [Double] {
+        let span = Dial.end - Dial.start
+        let gap = 0.42  // about 31pt apart at the labels' radius
+        var angles = use.runs.map { run in
+            Dial.start + span * (Double(run.start) + Double(run.count) / 2) / Double(Dial.ticks)
+        }
+        for i in angles.indices.dropFirst() where angles[i] - angles[i - 1] < gap {
+            angles[i] = angles[i - 1] + gap
+        }
+        if let last = angles.last, last > Dial.end - 0.2 {
+            let shift = last - (Dial.end - 0.2)
+            angles = angles.map { $0 - shift }
+        }
+        return angles
+    }
+
+    static func spoken(_ use: UseRing) -> String {
+        let parts = use.runs.map { run in
+            "\(run.group.map(AppLabel.name) ?? "其余") \(watts(run.watts)) 瓦"
+        }
+        return "用电 \(watts(use.load)) 瓦：" + parts.joined(separator: "，")
     }
 }
 
@@ -141,6 +299,8 @@ private struct Dial: View {
     let center: CGPoint
     let animates: Bool
     let moment: Double?
+    var use: UseRing? = nil
+    var useShown = 0.0
 
     static let ticks = 60
     static let start = Double.pi * 0.75
@@ -379,7 +539,14 @@ private struct Dial: View {
         let forecastTicks = Int((abs(status.forecast) * Double(n)).rounded())
         let f = min(status.forecast < 0 ? lit : n - lit, max(status.forecast == 0 ? 0 : 1, forecastTicks))
 
-        var white = Path(), accent: [(Path, Double)] = [], empty = Path()
+        // The use face: which run each tick belongs to, and whether that run is the rest.
+        var runOf: [Int: Bool] = [:]
+        if let use {
+            for run in use.runs { for i in run.start..<(run.start + run.count) { runOf[i] = run.group == nil } }
+        }
+
+        var white: [(Path, Double)] = [], accent: [(Path, Double)] = [], dim: [(Path, Double)] = []
+        var empty: [(Path, Double)] = []
         // As the pulse sweeps the ring every tick it passes flares, the empty ones too, so the
         // whole ring lights up once and fades.
         var flares: [(Path, Double, Bool)] = []
@@ -395,21 +562,46 @@ private struct Dial: View {
             } else {
                 style = i < lit - f ? (false, 1) : i < lit ? (true, 1) : nil
             }
+            // Turning to the use face, the ticks change over one after another from the 0% end.
+            let turned = min(1, max(0, useShown * 1.6 - Double(i) / Double(n) * 0.6))
             let glow = current?.ring(Self.ringRadius * CGFloat(a - Self.start)) ?? 0
-            if let style {
-                let tick = line(a, 98, 114)
-                if style.accent { accent.append((tick, style.opacity)) } else { white.addPath(tick) }
-                if glow > 0.02 { flares.append((tick, glow, style.accent)) }
-            } else {
-                empty.addPath(line(a, 104, 108))
-                if glow > 0.02 { flares.append((line(a, 104 - 4 * glow, 108 + 4 * glow), 0.55 * glow, false)) }
+            let tick = line(a, 98, 114), small = line(a, 104, 108)
+            if turned < 1 {
+                if let style {
+                    if style.accent { accent.append((tick, style.opacity * (1 - turned))) } else { white.append((tick, 1 - turned)) }
+                } else {
+                    empty.append((small, 1 - turned))
+                }
+            }
+            if turned > 0 {
+                switch runOf[i] {
+                case false?: white.append((tick, turned))
+                case true?: dim.append((tick, turned))
+                case nil: empty.append((small, turned))
+                }
+            }
+            let isLit = turned < 0.5 ? style != nil : runOf[i] != nil
+            if glow > 0.02 {
+                if isLit {
+                    flares.append((tick, glow, turned < 0.5 && style?.accent == true))
+                } else {
+                    flares.append((line(a, 104 - 4 * glow, 108 + 4 * glow), 0.55 * glow, false))
+                }
             }
         }
 
-        ctx.stroke(empty, with: .color(.white.opacity(0.16)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        for (tick, opacity) in empty {
+            ctx.stroke(tick, with: .color(.white.opacity(0.16 * opacity)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        }
+        // The rest of the Mac: lit, but quieter than the apps and without their glow.
+        for (tick, opacity) in dim {
+            ctx.stroke(tick, with: .color(.white.opacity(0.28 * opacity)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+        }
         ctx.drawLayer { layer in
             layer.addFilter(.shadow(color: .white.opacity(0.7), radius: 2.2))
-            layer.stroke(white, with: .color(.white), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            for (tick, opacity) in white {
+                layer.stroke(tick, with: .color(.white.opacity(opacity)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            }
         }
         ctx.drawLayer { layer in
             layer.addFilter(.shadow(color: tone.color.opacity(0.8), radius: 3))

@@ -50,12 +50,8 @@ struct ClockTextTests {
 }
 
 struct ClockZoneTests {
-    private func defaults() -> UserDefaults {
-        let name = "ClockZoneTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        return defaults
-    }
+    private let scratch = ScratchDefaults()
+    private func defaults() -> UserDefaults { scratch.defaults }
 
     @Test func nothingSavedFollowsTheSystem() {
         #expect(ClockZone.load(from: defaults()) == .system)
