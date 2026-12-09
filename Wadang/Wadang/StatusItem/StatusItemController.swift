@@ -103,18 +103,22 @@ final class StatusItemController: NSObject {
     }
 }
 
-/// The app menu shared by every item: one settings entry for the item, login, updates, then quit.
+/// The app menu shared by every item: the item's settings entry when it has one, login, updates,
+/// then quit.
 @MainActor
 final class AppMenu: NSObject {
     private static let shared = AppMenu()
     /// Set once at launch; the menu is rebuilt on every open, so it always shows the current state.
     static var updater: Updater?
 
-    static func make(settingsTitle: String, settingsURL: String) -> NSMenu {
+    /// `settings` is the title and the System Settings link of the item's own settings entry.
+    static func make(settings: (title: String, url: String)?) -> NSMenu {
         let menu = NSMenu()
-        let settings = menu.addItem(withTitle: settingsTitle, action: #selector(openSettings(_:)), keyEquivalent: "")
-        settings.target = shared
-        settings.representedObject = settingsURL
+        if let settings {
+            let entry = menu.addItem(withTitle: settings.title, action: #selector(openSettings(_:)), keyEquivalent: "")
+            entry.target = shared
+            entry.representedObject = settings.url
+        }
         let login = menu.addItem(withTitle: "登录时打开", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         login.target = shared
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off

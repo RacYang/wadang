@@ -18,7 +18,7 @@ final class ClockStatusItem {
         controller = StatusItemController(
             autosaveName: "clock",
             content: NSHostingView(rootView: ClockPanel(model: model, state: panelState, visibility: visibility)),
-            menu: { AppMenu.make(settingsTitle: "日期与时间设置…", settingsURL: "x-apple.systempreferences:com.apple.Date-Time-Settings.extension") })
+            menu: { AppMenu.make(settings: ("日期与时间设置…", "x-apple.systempreferences:com.apple.Date-Time-Settings.extension")) })
         controller.onOpen = { [weak self] in
             self?.model.refresh()
             self?.model.prepareCatalog()

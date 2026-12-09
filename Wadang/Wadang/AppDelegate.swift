@@ -9,6 +9,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var updater: Updater!
     private var battery: BatteryStatusItem?
     private var clockItem: ClockStatusItem?
+    private let quota = QuotaMonitor()
+    private var quotaItem: QuotaStatusItem?
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         SandboxMigration.run(
@@ -21,6 +23,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // A new item appears to the left of existing ones, so the clock starts left of the battery.
         battery = BatteryStatusItem(monitor: monitor, appPower: appPower)
         clockItem = ClockStatusItem(model: clock)
+        // Then the AI quota item, left of the clock.
+        quotaItem = QuotaStatusItem(monitor: quota)
+        quota.start()
         AppMenu.updater = updater
         updater.start()
     }

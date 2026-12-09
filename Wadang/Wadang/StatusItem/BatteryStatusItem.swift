@@ -15,7 +15,7 @@ final class BatteryStatusItem {
         controller = StatusItemController(
             autosaveName: "battery",
             content: NSHostingView(rootView: BatteryPanel(monitor: monitor, appPower: appPower, visibility: visibility, mode: mode)),
-            menu: { AppMenu.make(settingsTitle: "电池设置…", settingsURL: "x-apple.systempreferences:com.apple.Battery-Settings.extension") })
+            menu: { AppMenu.make(settings: ("电池设置…", "x-apple.systempreferences:com.apple.Battery-Settings.extension")) })
         controller.onOpen = { [visibility] in
             monitor.refresh()
             appPower.start()

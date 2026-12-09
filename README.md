@@ -11,6 +11,7 @@ A row of small, carefully drawn widgets for the macOS menu bar.
 <p align="center">
   <img src="docs/images/battery.png" width="300" alt="Battery card: charge dial with supply and use watts">
   <img src="docs/images/clock.png" width="300" alt="Clock card: the sun's path across the selected city's day">
+  <img src="docs/images/quota.png" width="300" alt="AI quota card: the quota closest to running out, then a line of dots for each quota">
 </p>
 
 ## Widgets
@@ -19,25 +20,27 @@ A row of small, carefully drawn widgets for the macOS menu bar.
 
 **Clock** adds a clock for any time zone. Click it to see that city's day: the real path of the sun from midnight to midnight, the moon in its actual phase, and where your local time falls on the same day.
 
+**AI quota** shows what is left of your Claude Code, Codex and Antigravity plans, for whichever of them are installed and signed in on this Mac. In the menu bar it is a small matrix of dots, one row per service, lit for what is left. Click it for the quota closest to running out in large type, with when it would run out at your current pace, then a line of dots for every quota and sub-quota. The small mark under a line is where you would be if you spread the quota evenly until it refills; when you are using it faster than that, the line turns amber.
+
 More widgets will follow.
 
 ## Install
 
 Download the latest `.dmg` from [Releases](https://github.com/RacYang/wadang/releases), open it and drag Wadang to Applications. The app is signed with Developer ID and notarized by Apple.
 
-To replace the system battery icon, turn it off in System Settings › Control Center › Battery › Show in Menu Bar, then hold ⌘ and drag Wadang's icon where you want it. "Open at Login" and "Check for Updates" (检查更新…) are in the menu that opens on right-click. When a newer version is out, that item turns into a download link for its dmg; open it and drag the new Wadang over the old one.
+To replace the system battery icon, turn it off in System Settings › Control Center › Battery › Show in Menu Bar, then hold ⌘ and drag Wadang's icon where you want it. The AI quota item first appears at the left end of the menu bar icons; ⌘-drag it next to the clock and macOS keeps it there. "Open at Login" and "Check for Updates" (检查更新…) are in the menu that opens on right-click. When a newer version is out, that item turns into a download link for its dmg; open it and drag the new Wadang over the old one.
 
 **Requirements:** macOS 26 or later. The interface is currently in Simplified Chinese only.
 
 ## Privacy
 
-Wadang runs on your Mac and collects nothing. Its only network request is a check for a newer release: once a day, and when you choose "检查更新…", it asks the GitHub API for the latest release of this repository, with no account, identifier or usage data; the request carries only the app version and the usual browser-style headers. It reads battery data from the system (IORegistry `AppleSmartBattery`) and, while the battery card is open, how much CPU energy each of your own processes has used (`proc_pid_rusage`), to show which apps the power goes to; these figures stay on your Mac and are not stored. It stores only your chosen time zone, menu bar positions and the last update check. It does not run in the App Sandbox, because the sandbox does not let an app read other processes' energy use.
+Wadang runs on your Mac and collects nothing. It goes online for two things. The update check: once a day, and when you choose "检查更新…", it asks the GitHub API for the latest release of this repository, with no account, identifier or usage data; the request carries only the app version and the usual browser-style headers. The AI quota: every five minutes, and when you open its card, it asks each service you are signed in to how much of your plan is left. For Codex and Antigravity it runs their own command-line tools (`codex app-server`, `agy usage`), which ask with their own sign-in. For Claude it reads Claude Code's sign-in token from your keychain and sends it only to Anthropic's usage endpoint (`api.anthropic.com/api/oauth/usage`); the token stays in memory and is never refreshed, stored or logged. It reads battery data from the system (IORegistry `AppleSmartBattery`) and, while the battery card is open, how much CPU energy each of your own processes has used (`proc_pid_rusage`), to show which apps the power goes to; these figures, like the quota figures, stay on your Mac and are not stored. It stores only your chosen time zone, menu bar positions and the last update check. It does not run in the App Sandbox, because the sandbox does not let an app read other processes' energy use.
 
 ## Build from source
 
 Open `Wadang/Wadang.xcodeproj` in Xcode 26 and run the `Wadang` scheme. Unit tests are in `WadangTests`. There are no third-party dependencies.
 
-`tools/render-*.sh` renders every icon state, the battery card and the clock card off screen into `build/render/`, which is handy for checking a visual change.
+`tools/render-*.sh` renders every icon state, the battery card, the clock card and the AI quota card off screen into `build/render/`, which is handy for checking a visual change.
 
 The battery figures come from private IORegistry keys. A macOS update may rename or remove them; Wadang then falls back to showing only the charge level.
 
