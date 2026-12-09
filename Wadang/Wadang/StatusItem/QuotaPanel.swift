@@ -53,17 +53,19 @@ struct QuotaCardContent: View {
     private func drawHero(_ ctx: inout GraphicsContext, _ hero: QuotaBoard.Hero) {
         let size: CGFloat = 52, unitSize = size * 0.31
         let origin = CGPoint(x: 20, y: 10)
-        let digits = Self.text(&ctx, QuotaText.percent(hero.window.remaining), .system(size: size, weight: .semibold), .white,
-                               at: origin, tracking: -1.5)
+        // From an old reading: dimmed like its line, and how old it is in place of the outlook.
+        let stale = hero.staleFor != nil
+        let digits = Self.text(&ctx, QuotaText.percent(hero.window.remaining), .system(size: size, weight: .semibold),
+                               .white.opacity(stale ? 0.55 : 1), at: origin, tracking: -1.5)
         // The sign hangs from the digits' cap line.
         let big = NSFont.systemFont(ofSize: size, weight: .semibold), unit = NSFont.systemFont(ofSize: unitSize, weight: .semibold)
         let rise = (big.ascender - big.capHeight) - (unit.ascender - unit.capHeight)
         Self.text(&ctx, "%", .system(size: unitSize, weight: .semibold), .white.opacity(0.5),
                   at: CGPoint(x: origin.x + digits.width + 2, y: origin.y + rise))
-        let behind = hero.window.isBehind(at: now) || (hero.window.isEmpty && !hero.window.isFull)
+        let behind = !stale && (hero.window.isBehind(at: now) || (hero.window.isEmpty && !hero.window.isFull))
         Self.text(&ctx, QuotaText.heroTitle(provider: hero.provider, part: hero.part, window: hero.window),
                   .system(size: 12, weight: .medium), .white.opacity(0.45), at: CGPoint(x: 278, y: 24), anchor: .topTrailing)
-        Self.text(&ctx, QuotaText.outlook(hero.window, now: now), .system(size: 12, weight: .medium),
+        Self.text(&ctx, hero.staleFor.map(QuotaText.readAge) ?? QuotaText.outlook(hero.window, now: now), .system(size: 12, weight: .medium),
                   behind ? Self.amber.opacity(0.9) : .white.opacity(0.5), at: CGPoint(x: 278, y: 41), anchor: .topTrailing)
     }
 
@@ -76,9 +78,12 @@ struct QuotaCardContent: View {
             let sub = line.kind == .sub || line.kind == .folded
             let x0: CGFloat = sub ? 38 : 24, x1: CGFloat = 276
             let nameFont: Font = sub ? .system(size: 11.5, weight: .medium) : .system(size: 12.5, weight: .semibold)
-            let name = line.name.isEmpty ? .zero
-                : Self.text(&ctx, line.name, nameFont, .white.opacity(sub ? 0.66 : 0.85), at: CGPoint(x: x0, y: y))
-            let noteX = x0 + (name.width > 0 ? name.width + 7 : 0)
+            /// The name at the left, cut short to `width`; returns where the note starts.
+            func drawName(width: CGFloat) -> CGFloat {
+                let name = line.name.isEmpty ? .zero
+                    : Self.text(&ctx, line.name, nameFont, .white.opacity(sub ? 0.66 : 0.85), at: CGPoint(x: x0, y: y), width: width)
+                return x0 + (name.width > 0 ? name.width + 7 : 0)
+            }
             // A hairline ties a provider's parts to its name.
             func tie(to bottom: CGFloat) {
                 let next = i + 1 < lines.count ? lines[i + 1] : nil
@@ -91,6 +96,7 @@ struct QuotaCardContent: View {
             guard let window = line.window else {
                 // A provider with no quota of its own (its name), or parts folded away: what is
                 // said of the folded parts.
+                let noteX = drawName(width: x1 - x0)
                 if !line.note.isEmpty {
                     Self.text(&ctx, line.note, .system(size: 10.5, weight: .medium), .white.opacity(0.3),
                               at: CGPoint(x: noteX, y: y + (sub ? 1 : 2)), width: x1 - noteX)
@@ -104,7 +110,7 @@ struct QuotaCardContent: View {
             let behind = window.isBehind(at: now)
             let tone = behind ? Self.amber : .white
 
-            // The figure at the right, then the note in what room is left beside the name.
+            // The figure at the right, then the name and the note in what room is left.
             let figureSize: CGFloat = sub ? 11.5 : 12.5
             let sign = Self.text(&ctx, "%", .system(size: figureSize, weight: .semibold), .white.opacity(0.42),
                                  at: CGPoint(x: x1, y: y), anchor: .topTrailing)
@@ -113,6 +119,7 @@ struct QuotaCardContent: View {
                                    .system(size: figureSize, weight: .semibold).monospacedDigit(),
                                    (behind ? Self.amber : .white).opacity(figureOpacity),
                                    at: CGPoint(x: x1 - sign.width, y: y), anchor: .topTrailing)
+            let noteX = drawName(width: x1 - sign.width - figure.width - 8 - x0)
             Self.text(&ctx, line.note, .system(size: 10.5, weight: .medium), .white.opacity(0.3),
                       at: CGPoint(x: noteX, y: y + (sub ? 1 : 2)), width: x1 - sign.width - figure.width - 8 - noteX)
 

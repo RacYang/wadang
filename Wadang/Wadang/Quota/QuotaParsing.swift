@@ -8,7 +8,7 @@ nonisolated enum QuotaParsing {
 
     enum AntigravityResult: Equatable, Sendable {
         case quota(ProviderQuota)
-        /// The tool answered, but not with the usage command: an older `agy` that took "usage" for
+        /// The tool ran a prompt instead of the usage command: an older `agy` that took "usage" for
         /// a prompt. It must not be asked again, since a prompt spends quota.
         case notUsage
         case unreadable
@@ -19,7 +19,10 @@ nonisolated enum QuotaParsing {
     static func antigravity(_ data: Data) -> AntigravityResult {
         guard let root = jsonObject(data) else { return .unreadable }
         guard let command = root["command"] as? [String: Any], command["name"] as? String == "usage" else {
-            return .notUsage
+            // Only a reply that shows a prompt ran stops the asking; an error (offline, signed out)
+            // is tried again at the next refresh.
+            let turns = number(root["num_turns"]) ?? 0, conversation = root["conversation_id"] as? String ?? ""
+            return turns > 0 || !conversation.isEmpty ? .notUsage : .unreadable
         }
         guard root["status"] as? String == "SUCCESS",
               let groups = (command["data"] as? [String: Any])?["groups"] as? [[String: Any]] else { return .unreadable }
@@ -87,6 +90,8 @@ nonisolated enum QuotaParsing {
                 guard let snapshot = value as? [String: Any] else { return nil }
                 return codexPool(snapshot, name: snapshot["limitName"] as? String ?? key)
             }
+            // Without an id the main limit can only be told by its figures.
+            .filter { mainID != nil || $0.windows != own?.windows }
         let quota = ProviderQuota(provider: .codex, own: own, parts: own == nil ? [] : others)
         return quota.isEmpty ? .unavailable : .quota(quota)
     }

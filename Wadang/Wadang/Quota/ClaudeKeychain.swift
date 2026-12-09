@@ -33,8 +33,10 @@ nonisolated enum ClaudeKeychain {
         case found(ClaudeCredentials)
         /// No such item: Claude Code is not signed in on this Mac.
         case missing
-        /// The item is there but could not be read or understood, or reading it took so long that
-        /// the keychain is likely asking the user.
+        /// The keychain would not hand the item over, or took so long that it is likely asking the
+        /// user: asking again would only bring the prompt back.
+        case refused
+        /// The item could not be read or understood this time.
         case unreadable
     }
 
@@ -46,6 +48,8 @@ nonisolated enum ClaudeKeychain {
         } catch Command.Failure.exited(44) {
             // errSecItemNotFound
             return .missing
+        } catch Command.Failure.exited, Command.Failure.timedOut {
+            return .refused
         } catch {
             return .unreadable
         }

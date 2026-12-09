@@ -57,7 +57,7 @@ let cases: [(String, [QuotaProvider: QuotaReading], Bool)] = [
     ("Claude 3 小时没更新", stale, false),
     ("Claude 5 小时窗口用完", empty, false),
     ("子额度放不下 · 已满的收进名字行", crowded, false),
-    ("只装了 Codex", [.codex: design[.codex]!], false),
+    ("只装了 Codex · 3 小时没更新", [.codex: QuotaReading(quota: design[.codex]!.quota, readAt: evening.addingTimeInterval(-3 * 3600))], false),
     ("第一次读取中", [:], true),
     ("三家都没登录", [:], false),
 ]

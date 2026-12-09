@@ -8,6 +8,8 @@ nonisolated enum QuotaText {
 
     /// "5 小时", "每周", "每天", else the length itself.
     static func windowName(_ length: TimeInterval) -> String {
+        let minutes = Int((length / 60).rounded())
+        if minutes < 60 { return "\(max(1, minutes)) 分钟" }
         let hours = Int((length / 3600).rounded())
         switch hours {
         case 5: return "5 小时"

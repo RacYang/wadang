@@ -26,6 +26,9 @@ final class QuotaMonitor {
     private(set) var ledger = QuotaLedger()
     /// Providers still being asked for the first time since launch.
     private(set) var firstRound = Set(QuotaProvider.allCases)
+    /// When the last ask came back, however it went: what is shown also moves with time (a window
+    /// whose reset has passed is full again), so the menu bar is redrawn then too.
+    private(set) var settledAt = Date.distantPast
 
     @ObservationIgnored private var inFlight: Set<QuotaProvider> = []
     @ObservationIgnored private var lastAttempt: [QuotaProvider: Date] = [:]
@@ -64,6 +67,7 @@ final class QuotaMonitor {
                 ledger.apply(outcome, for: provider, at: .now)
                 inFlight.remove(provider)
                 firstRound.remove(provider)
+                settledAt = .now
             }
         }
     }

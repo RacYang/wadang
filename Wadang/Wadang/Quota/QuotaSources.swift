@@ -81,12 +81,12 @@ nonisolated enum CodexSource {
     }
 }
 
-/// Claude, the way Orca does it (the user's choice, 2026-12-08): Claude Code's access token from
-/// the keychain and the usage endpoint behind claude.ai's usage page. Read-only: the token is never
-/// refreshed, written or logged. A refused token is not sent again; Claude Code puts a new one in
-/// the keychain the next time it runs. Rate limiting is respected with a growing pause. A keychain
-/// item that could not be read (a Mac whose keychain asks before handing it over, or says no) is
-/// not asked for again until the app restarts, so no prompt comes back every few minutes.
+/// Claude: Claude Code's access token from the keychain and the usage endpoint behind claude.ai's
+/// usage page. Read-only: the token is never refreshed, written or logged. A refused token is not
+/// sent again; Claude Code puts a new one in the keychain the next time it runs. Rate limiting is
+/// respected with a growing pause. A keychain that will not hand the item over (one that asks
+/// first, or says no) is not asked again until the app restarts, so no prompt comes back every few
+/// minutes.
 actor ClaudeSource {
     static let endpoint = URL(string: "https://api.anthropic.com/api/oauth/usage")!
     private static let firstPause: TimeInterval = 5 * 60
@@ -114,9 +114,10 @@ actor ClaudeSource {
         switch await ClaudeKeychain.read() {
         case .found(let found): credentials = found
         case .missing: return .unavailable
-        case .unreadable:
+        case .refused:
             keychainRefused = true
             return .failed
+        case .unreadable: return .failed
         }
         let tokenKey = credentials.accessToken.hashValue
         guard !credentials.isExpired(at: now), tokenKey != refusedToken else { return .failed }

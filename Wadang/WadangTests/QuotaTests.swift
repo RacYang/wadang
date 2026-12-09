@@ -47,6 +47,9 @@ struct QuotaParsingTests {
         #expect(QuotaParsing.antigravity(Data(prompt.utf8)) == .notUsage)
         let failed = #"{"status":"ERROR","command":{"name":"usage"}}"#
         #expect(QuotaParsing.antigravity(Data(failed.utf8)) == .unreadable)
+        // An error without the command (offline, signed out) is asked again next time.
+        let offline = #"{"status":"ERROR","error":"network unreachable"}"#
+        #expect(QuotaParsing.antigravity(Data(offline.utf8)) == .unreadable)
         #expect(QuotaParsing.antigravity(Data("not json".utf8)) == .unreadable)
     }
 
@@ -79,6 +82,15 @@ struct QuotaParsingTests {
         #expect(QuotaParsing.codex(["id": 2, "error": ["code": -32600, "message": "not logged in"]]) == .unavailable)
         #expect(QuotaParsing.codex(["id": 2, "result": ["rateLimits": ["primary": NSNull(), "secondary": NSNull()]]]) == .unavailable)
         #expect(QuotaParsing.codex(["id": 2]) == .unreadable)
+    }
+
+    @Test func codexMainLimitWithoutAnIdIsNotListedTwice() {
+        let window: [String: Any] = ["usedPercent": 13, "windowDurationMins": 10080, "resetsAt": 1_796_889_859]
+        let main: [String: Any] = ["primary": window]
+        let spark: [String: Any] = ["limitName": "Spark", "primary": ["usedPercent": 40, "windowDurationMins": 300]]
+        let message: [String: Any] = ["id": 2, "result": ["rateLimits": main, "rateLimitsByLimitId": ["codex": main, "spark": spark]]]
+        guard case .quota(let quota) = QuotaParsing.codex(message) else { Issue.record("not read"); return }
+        #expect(quota.parts.map(\.name) == ["Spark"])
     }
 
     @Test func codexModelWithItsOwnLimitIsAPart() {
@@ -239,6 +251,8 @@ struct QuotaTextTests {
         #expect(QuotaText.percent(0.004) == "0")
         #expect(QuotaText.percent(0.996) == "100")
         #expect(QuotaText.percent(1.2) == "100")
+        #expect(QuotaText.windowName(15 * 60) == "15 分钟")
+        #expect(QuotaText.windowName(3 * 86400) == "3 天")
         #expect(QuotaText.readAge(20 * 60) == "20 分钟前更新")
         #expect(QuotaText.readAge(3 * 3600 + 100) == "3 小时前更新")
         #expect(QuotaText.readAge(2 * 86400) == "2 天前更新")
@@ -275,7 +289,7 @@ struct QuotaBoardTests {
         #expect(none.lines.isEmpty && none.hero == nil && none.glyph.isEmpty)
     }
 
-    @Test func anOldReadingSaysHowOld() {
+    @Test func anOldReadingSaysHowOld() throws {
         var readings = DesignReadings.readings()
         readings[.claude] = QuotaReading(quota: DesignReadings.claude, readAt: now.addingTimeInterval(-3 * 3600))
         let board = QuotaBoard(readings: readings, now: now)
@@ -284,6 +298,11 @@ struct QuotaBoardTests {
         #expect(board.lines[1].note == "已满 · 3 小时前更新")
         let recent = QuotaBoard(readings: DesignReadings.readings(at: now.addingTimeInterval(-10 * 60)), now: now)
         #expect(recent.lines.allSatisfy { !$0.stale })
+        #expect(recent.hero?.staleFor == nil)
+        // The big figure says so too when it comes from the old reading.
+        let alone = QuotaBoard(readings: [.claude: readings[.claude]!], now: now)
+        let staleFor = try #require(alone.hero?.staleFor)
+        #expect(abs(staleFor - 3 * 3600) < 1)
     }
 
     @Test func anEmptyWindowLeads() {
@@ -389,6 +408,18 @@ struct ToolTests {
             try await Command.run(URL(fileURLWithPath: "/bin/sleep"), ["10"], environment: [:], timeout: 0.3)
         }
         #expect(Date.now.timeIntervalSince(start) < 3)
+    }
+
+    @Test func runsLeaveNoFilesOpen() async throws {
+        func open() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0 }
+        let before = open()
+        for _ in 0..<100 {
+            _ = try await Command.run(URL(fileURLWithPath: "/bin/echo"), ["x"], environment: [:], timeout: 5)
+            _ = try await Command.run(URL(fileURLWithPath: "/bin/cat"), [], environment: [:], input: Data("x\n".utf8),
+                                      timeout: 5, until: { $0.contains(UInt8(ascii: "\n")) })
+        }
+        // Each leaking run would hold two; other tests running alongside may hold a few.
+        #expect(open() - before < 20)
     }
 
     @Test func aServerIsStoppedOnceItHasAnswered() async throws {

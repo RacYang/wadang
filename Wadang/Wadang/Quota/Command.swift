@@ -36,10 +36,11 @@ nonisolated enum Command {
     }
 
     /// One run: whichever of the result, the tool's exit and the time limit comes first settles it.
+    /// Settling closes both pipes and lets go of the process, so nothing outlives the run.
     private final class Run: @unchecked Sendable {
         private let process = Process()
         private let output = Pipe()
-        private let inputPipe = Pipe()
+        private let inputPipe: Pipe?
         private let input: Data?
         private let timeout: TimeInterval
         private let until: (@Sendable (Data) -> Bool)?
@@ -57,7 +58,8 @@ nonisolated enum Command {
             process.environment = environment
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
-            process.standardInput = input == nil ? FileHandle.nullDevice : inputPipe
+            inputPipe = input == nil ? nil : Pipe()
+            process.standardInput = inputPipe ?? FileHandle.nullDevice
             self.input = input
             self.timeout = timeout
             self.until = until
@@ -97,7 +99,7 @@ nonisolated enum Command {
                 settle(.failure(error))
                 return
             }
-            if let input {
+            if let input, let inputPipe {
                 let writer = inputPipe.fileHandleForWriting
                 try? writer.write(contentsOf: input)
                 if until == nil { try? writer.close() }
@@ -127,7 +129,12 @@ nonisolated enum Command {
             guard let waiting else { return }
             output.fileHandleForReading.readabilityHandler = nil
             if process.isRunning { process.terminate() }
-            try? inputPipe.fileHandleForWriting.close()
+            // The process holds this run through its handler: let go, and close what is still open.
+            process.terminationHandler = nil
+            try? output.fileHandleForReading.close()
+            try? output.fileHandleForWriting.close()
+            try? inputPipe?.fileHandleForWriting.close()
+            try? inputPipe?.fileHandleForReading.close()
             waiting.resume(with: result)
         }
     }

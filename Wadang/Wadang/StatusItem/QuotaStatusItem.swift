@@ -36,6 +36,7 @@ final class QuotaStatusItem {
         withObservationTracking {
             _ = monitor.ledger
             _ = monitor.isLoading
+            _ = monitor.settledAt
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.render()

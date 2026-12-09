@@ -21,6 +21,8 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
         /// The part's name, or nil for the provider's own quota.
         let part: String?
         let window: QuotaWindow
+        /// How old its reading is, when it is stale.
+        var staleFor: TimeInterval? = nil
     }
 
     struct Line: Equatable, Sendable {
@@ -70,21 +72,21 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
         for provider in QuotaProvider.allCases {
             guard let reading = readings[provider], !reading.quota.isEmpty else { continue }
             let quota = reading.quota, stale = reading.isStale(at: now)
-            let age = now.timeIntervalSince(reading.readAt)
+            let age = now.timeIntervalSince(reading.readAt), staleFor = stale ? age : nil
             func line(_ kind: Line.Kind, _ name: String, _ window: QuotaWindow?) -> Line {
                 Line(kind: kind, provider: provider, name: name, window: window,
                      note: window.map { Self.note($0, stale: stale, age: age, now: now) } ?? "", stale: stale)
             }
             if let own = quota.own, let window = own.shown(at: now) {
                 lines.append(line(.main, provider.name, window))
-                candidates.append(Hero(provider: provider, part: nil, window: window))
+                candidates.append(Hero(provider: provider, part: nil, window: window, staleFor: staleFor))
             } else {
                 lines.append(line(.heading, provider.name, nil))
             }
             for part in quota.parts {
                 guard let window = part.shown(at: now) else { continue }
                 lines.append(line(.sub, part.name, window))
-                candidates.append(Hero(provider: provider, part: part.name, window: window))
+                candidates.append(Hero(provider: provider, part: part.name, window: window, staleFor: staleFor))
             }
             if let tightest = quota.tightest(at: now) {
                 glyph.append(Self.litDots(tightest.remaining))
