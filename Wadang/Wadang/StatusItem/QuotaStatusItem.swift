@@ -1,10 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The AI quota item: a bar per provider (Claude, Codex, Antigravity), filled for what is left of
-/// its tightest quota; under it the card, a line per provider that opens to its parts.
-/// Takes no room when none of the three is installed and signed in. That is done with its width,
-/// not `isVisible`, which macOS keeps as the user's own choice (⌘-dragging the item off the bar).
+/// The AI quota item: a ladder per provider (Claude, Codex, Antigravity), lit for what is left of
+/// its tightest quota; under it the card, a row per provider that opens to its parts. With none of
+/// the three signed in it stays, faint, and its card keeps a blank row for each.
 @MainActor
 final class QuotaStatusItem {
     private let monitor: QuotaMonitor
@@ -47,7 +46,6 @@ final class QuotaStatusItem {
     private func observe() {
         withObservationTracking {
             _ = monitor.ledger
-            _ = monitor.isLoading
             _ = monitor.settledAt
             _ = state.expanded
         } onChange: { [weak self] in
@@ -61,8 +59,6 @@ final class QuotaStatusItem {
     private func render() {
         let now = Date.now
         let board = QuotaBoard(readings: monitor.ledger.readings, now: now)
-        let shown = monitor.isLoading || !board.lines.isEmpty
-        controller.item.length = shown ? NSStatusItem.variableLength : 0
         guard let button = controller.item.button else { return }
         controller.refit()
         let glyph = QuotaGlyph(remaining: board.glyph)

@@ -1,48 +1,46 @@
 import AppKit
 
-/// The menu bar glyph: a bar per provider, filled from the bottom for what is left of its
-/// tightest window and dim above. Before the first reading it is three dim bars.
+/// The menu bar glyph: a ladder of five rungs per provider, each in its own place (Claude, Codex,
+/// Antigravity), lit from the bottom for what is left of its tightest window. A provider with
+/// nothing to show keeps its place, faint, so the glyph looks the same in every state; before the
+/// first reading, or with none signed in, all three are faint.
 nonisolated struct QuotaGlyph: Equatable {
-    static let barWidth: CGFloat = 3
-    static let gap: CGFloat = 2
+    static let rungs = 5
+    static let rungWidth: CGFloat = 4.5
+    static let rungHeight: CGFloat = 1.5
+    static let rungGap: CGFloat = 1.5
+    static let gap: CGFloat = 2.5
     static let height: CGFloat = 14
-    static let dim: CGFloat = 0.28
+    static let unlit: CGFloat = 0.26
+    static let absent: CGFloat = 0.14
 
-    /// Each bar's filled height in half points, so it redraws only when a bar changes on screen.
-    let fills: [Int]
+    /// Rungs lit per provider in card order, nil where it has nothing to show; it redraws only
+    /// when one of these changes.
+    let lit: [Int?]
 
-    init(remaining: [Double]) {
-        fills = remaining.map(Self.fill)
+    init(remaining: [Double?]) {
+        lit = remaining.map { $0.map { QuotaBoard.litDots($0, of: Self.rungs) } }
     }
-
-    /// Half points filled for a share left: none only when nothing is left, else at least the
-    /// round foot of the bar.
-    static func fill(_ remaining: Double) -> Int {
-        guard remaining >= 0.005 else { return 0 }
-        return Int((max(barWidth, height * min(1, remaining)) * 2).rounded())
-    }
-
-    private var bars: [Int] { fills.isEmpty ? [0, 0, 0] : fills }
 
     var size: NSSize {
-        let n = CGFloat(bars.count)
-        return NSSize(width: n * Self.barWidth + (n - 1) * Self.gap, height: Self.height)
+        let n = CGFloat(QuotaProvider.allCases.count)
+        return NSSize(width: n * Self.rungWidth + (n - 1) * Self.gap, height: Self.height)
     }
 
     func image() -> NSImage {
-        let bars = bars
+        let lit = lit
         let image = NSImage(size: size, flipped: false) { _ in
-            for (i, fill) in bars.enumerated() {
-                let track = NSRect(x: CGFloat(i) * (Self.barWidth + Self.gap), y: 0, width: Self.barWidth, height: Self.height)
-                let shape = NSBezierPath(roundedRect: track, xRadius: Self.barWidth / 2, yRadius: Self.barWidth / 2)
-                NSColor.black.withAlphaComponent(Self.dim).setFill()
-                shape.fill()
-                guard fill > 0 else { continue }
-                NSGraphicsContext.saveGraphicsState()
-                shape.addClip()
-                NSColor.black.setFill()
-                NSRect(x: track.minX, y: 0, width: Self.barWidth, height: CGFloat(fill) / 2).fill()
-                NSGraphicsContext.restoreGraphicsState()
+            for i in QuotaProvider.allCases.indices {
+                let on = i < lit.count ? lit[i] : nil
+                let x = CGFloat(i) * (Self.rungWidth + Self.gap)
+                for k in 0..<Self.rungs {
+                    // Whole pixels at 2x: rungs and gaps 3 px, from 1 px above the bottom.
+                    let rung = NSRect(x: x, y: 0.5 + CGFloat(k) * (Self.rungHeight + Self.rungGap),
+                                      width: Self.rungWidth, height: Self.rungHeight)
+                    let alpha = on.map { k < $0 ? 1 : Self.unlit } ?? Self.absent
+                    NSColor.black.withAlphaComponent(alpha).setFill()
+                    NSBezierPath(roundedRect: rung, xRadius: Self.rungHeight / 2, yRadius: Self.rungHeight / 2).fill()
+                }
             }
             return true
         }

@@ -30,6 +30,8 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
         let kind: Kind
         let provider: QuotaProvider
         let name: String
+        /// On a provider's line that shows one of its parts, that part's name.
+        var tag: String? = nil
         /// Nil for a folded line.
         let window: QuotaWindow?
         var note: String
@@ -41,7 +43,7 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
         /// The line's own height: name, dots, note.
         var block: CGFloat {
             switch kind {
-            case .main: 51
+            case .main: QuotaBoard.mainBlock
             case .sub: 44
             case .folded: 14
             }
@@ -54,14 +56,16 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
     static let linesTop: CGFloat = 20
     static let linesBottom: CGFloat = 4
     static let groupGap: CGFloat = 16
+    static let mainBlock: CGFloat = 51
     static let tallest: CGFloat = 340
     static let linesSpace: CGFloat = tallest - linesTop - linesBottom
-    /// The card with a single sentence in it (reading, or nothing signed in).
-    static let emptyHeight: CGFloat = 72
+    /// Before the first reading, or with none signed in, the card keeps a blank row for each.
+    static let placeholderHeight = linesTop + CGFloat(QuotaProvider.allCases.count) * (mainBlock + groupGap) + linesBottom
 
     let lines: [Line]
-    /// One bar per provider shown, in card order: the share left of its tightest window.
-    let glyph: [Double]
+    /// One place per provider, in card order: the share left of its tightest window, nil for one
+    /// with nothing to show.
+    let glyph: [Double?]
     /// Providers with parts to show, which open when their line is clicked.
     let expandable: Set<QuotaProvider>
     /// The one whose parts are shown.
@@ -69,35 +73,38 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
 
     /// The card is as tall as its lines, up to the tallest card.
     var cardHeight: CGFloat {
-        guard !lines.isEmpty else { return Self.emptyHeight }
+        guard !lines.isEmpty else { return Self.placeholderHeight }
         return Self.linesTop + lines.reduce(0) { $0 + $1.height } + Self.linesBottom
     }
 
     init(readings: [QuotaProvider: QuotaReading], now: Date, expanded: QuotaProvider? = nil,
          space: CGFloat = Self.linesSpace) {
         var lines: [Line] = []
-        var glyph: [Double] = []
+        var glyph: [Double?] = []
         var expandable: Set<QuotaProvider> = []
         for provider in QuotaProvider.allCases {
-            guard let reading = readings[provider], !reading.quota.isEmpty else { continue }
+            guard let reading = readings[provider], !reading.quota.isEmpty,
+                  let tightest = reading.quota.tightestWithPart(at: now) else {
+                glyph.append(nil)
+                continue
+            }
             let quota = reading.quota, stale = reading.isStale(at: now)
             let age = now.timeIntervalSince(reading.readAt)
-            func line(_ kind: Line.Kind, _ name: String, _ window: QuotaWindow?, part: String? = nil) -> Line {
-                Line(kind: kind, provider: provider, name: name, window: window,
-                     note: window.map { Self.note($0, part: part, stale: stale, age: age, now: now) } ?? "", stale: stale)
+            func line(_ kind: Line.Kind, _ name: String, _ window: QuotaWindow?, tag: String? = nil) -> Line {
+                Line(kind: kind, provider: provider, name: name, tag: tag, window: window,
+                     note: window.map { Self.note($0, stale: stale, age: age, now: now) } ?? "", stale: stale)
             }
-            guard let tightest = quota.tightestWithPart(at: now) else { continue }
             glyph.append(tightest.window.remaining)
             let parts = quota.parts.compactMap { part in part.shown(at: now).map { (part.name, $0) } }
             if !parts.isEmpty { expandable.insert(provider) }
             guard provider == expanded, !parts.isEmpty else {
-                lines.append(line(.main, provider.name, tightest.window, part: tightest.part))
+                lines.append(line(.main, provider.name, tightest.window, tag: tightest.part))
                 continue
             }
             if let own = quota.own, let window = own.shown(at: now) {
                 lines.append(line(.main, provider.name, window))
             } else {
-                lines.append(line(.main, provider.name, tightest.window, part: tightest.part))
+                lines.append(line(.main, provider.name, tightest.window, tag: tightest.part))
             }
             for (name, window) in parts {
                 lines.append(line(.sub, name, window))
@@ -109,10 +116,10 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
         self.expanded = expanded.flatMap { expandable.contains($0) ? $0 : nil }
     }
 
-    static func note(_ window: QuotaWindow, part: String? = nil, stale: Bool, age: TimeInterval, now: Date) -> String {
-        guard stale else { return QuotaText.note(window, part: part, now: now) }
-        let which = window.isFull ? "已满" : part ?? QuotaText.windowName(window.length)
-        return "\(which) · \(QuotaText.readAge(age))"
+    /// The note of a row; an old reading says how old in place of the reset.
+    static func note(_ window: QuotaWindow, stale: Bool, age: TimeInterval, now: Date) -> String {
+        guard stale else { return QuotaText.note(window, now: now) }
+        return "\(QuotaText.windowName(window.length)) · \(QuotaText.readAge(age))"
     }
 
     /// Marks the last line of each provider's.

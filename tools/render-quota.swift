@@ -51,17 +51,24 @@ crowded[.antigravity] = reading(.antigravity, own: nil, parts: [
     pool("Image", win(week, 1, resetIn: nil)),
 ])
 
-let cases: [(String, [QuotaProvider: QuotaReading], Bool, QuotaProvider?)] = [
-    ("v5 稿的读数 · 打开时三家各一行", design, false, nil),
-    ("点开 Claude", design, false, .claude),
-    ("点开 Antigravity", design, false, .antigravity),
-    ("都比时间慢 · 白字写回满", calm, false, nil),
-    ("Claude 3 小时没更新 · 点开", stale, false, .claude),
-    ("Claude 5 小时窗口用完", empty, false, nil),
-    ("子额度多 · 点开 Claude", crowded, false, .claude),
-    ("只装了 Codex · 3 小时没更新", [.codex: QuotaReading(quota: design[.codex]!.quota, readAt: evening.addingTimeInterval(-3 * 3600))], false, nil),
-    ("第一次读取中", [:], true, nil),
-    ("三家都没登录", [:], false, nil),
+/// Gemini's week used up, as on 2026-12-10.
+var usedUp = design
+usedUp[.antigravity] = reading(.antigravity, own: nil, parts: [
+    pool("Gemini", win(h5, 0.72, resetIn: 9360), win(week, 0, resetIn: 255_600)),
+    pool("Claude 与 GPT", win(h5, 1, resetIn: nil), win(week, 1, resetIn: nil)),
+])
+
+let cases: [(String, [QuotaProvider: QuotaReading], QuotaProvider?)] = [
+    ("v5 稿的读数 · 打开时三家各一行", design, nil),
+    ("点开 Claude", design, .claude),
+    ("点开 Antigravity", design, .antigravity),
+    ("都比时间慢 · 白字写回满", calm, nil),
+    ("Claude 3 小时没更新 · 点开", stale, .claude),
+    ("Claude 5 小时窗口用完", empty, nil),
+    ("Gemini 每周用完 · 点开 Antigravity", usedUp, .antigravity),
+    ("子额度多 · 点开 Claude", crowded, .claude),
+    ("只装了 Codex · 3 小时没更新", [.codex: QuotaReading(quota: design[.codex]!.quota, readAt: evening.addingTimeInterval(-3 * 3600))], nil),
+    ("还没读到 · 或三家都没登录", [:], nil),
 ]
 
 /// The glyph beside a clock, on a dark and a light bar, at 3x.
@@ -92,16 +99,17 @@ MainActor.assumeIsolated {
     let cells = cases.map { item in
         AnyView(VStack(alignment: .leading, spacing: 8) {
             label(item.0)
-            QuotaCardContent(readings: item.1, loading: item.2, now: evening, expanded: item.3)
-                .frame(width: Card.size.width, height: QuotaBoard(readings: item.1, now: evening, expanded: item.3).cardHeight)
+            QuotaCardContent(readings: item.1, now: evening, expanded: item.2)
+                .frame(width: Card.size.width, height: QuotaBoard(readings: item.1, now: evening, expanded: item.2).cardHeight)
                 .clipShape(RoundedRectangle(cornerRadius: Card.cornerRadius, style: .continuous))
         }.padding(20))
     }
     let glyphs: [(String, QuotaGlyph)] = [
         ("v5 稿", QuotaGlyph(remaining: QuotaBoard(readings: design, now: evening).glyph)),
         ("Claude 用完", QuotaGlyph(remaining: QuotaBoard(readings: empty, now: evening).glyph)),
+        ("Gemini 用完", QuotaGlyph(remaining: QuotaBoard(readings: usedUp, now: evening).glyph)),
         ("只有 Codex", QuotaGlyph(remaining: QuotaBoard(readings: [.codex: design[.codex]!], now: evening).glyph)),
-        ("读取中", QuotaGlyph(remaining: [])),
+        ("都没登录", QuotaGlyph(remaining: QuotaBoard(readings: [:], now: evening).glyph)),
     ]
     let grid = VStack(alignment: .leading, spacing: 0) {
         HStack(alignment: .top, spacing: 24) {

@@ -20,7 +20,7 @@ A row of small, carefully drawn widgets for the macOS menu bar.
 
 **Clock** adds a clock for any time zone. Click it to see that city's day: the real path of the sun from midnight to midnight, the moon in its actual phase, and where your local time falls on the same day.
 
-**AI quota** shows what is left of your Claude Code, Codex and Antigravity plans, for whichever of them are installed and signed in on this Mac. In the menu bar it is a small bar per service, filled for what is left of its tightest quota. Click it for a row per service with that same quota: what is left as a big figure, a line of dots and when it refills; click a service to open its sub-quotas under it. The small mark under the dots is where you would be if you spread the quota evenly until it refills; when you are using it faster than that, the row turns amber.
+**AI quota** shows what is left of your Claude Code, Codex and Antigravity plans, for whichever of them are installed and signed in on this Mac. In the menu bar it is a small ladder of five steps per service (Claude Code, Codex, Antigravity, left to right), lit for what is left of its tightest quota; a service you are not signed in to stays faint. Click it for a row per signed-in service with that same quota: what is left as a big figure, a line of dots, and which quota it is and when it refills; click a service to open its sub-quotas under it. The small mark under the dots is where you would be if you spread the quota evenly until it refills; when you are using it faster than that, the row turns amber, and a quota used up shows its dots as rings.
 
 More widgets will follow.
 

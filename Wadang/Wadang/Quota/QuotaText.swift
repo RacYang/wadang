@@ -27,11 +27,11 @@ nonisolated enum QuotaText {
         return "\(mm) 分钟后回满"
     }
 
-    /// A row's note: which window it shows (or, on a provider's line, which part) and when that
-    /// fills up, or that it is full.
-    static func note(_ window: QuotaWindow, part: String? = nil, now: Date) -> String {
-        if window.isFull { return "已满" }
-        let which = part ?? windowName(window.length)
+    /// A row's note, the same two parts in every state: which window, then when it fills up or
+    /// that it is full ("每周 · 4 天 14 小时后回满", "每周 · 已满").
+    static func note(_ window: QuotaWindow, now: Date) -> String {
+        let which = windowName(window.length)
+        if window.isFull { return "\(which) · 已满" }
         guard let resetsAt = window.resetsAt else { return which }
         return "\(which) · \(refill(in: resetsAt.timeIntervalSince(now)))"
     }
@@ -47,7 +47,8 @@ nonisolated enum QuotaText {
     static func accessibility(_ lines: [QuotaBoard.Line], now: Date) -> String {
         let spoken = lines.compactMap { line -> String? in
             guard let window = line.window else { return nil }
-            return "\(line.name) 剩 \(percent(window.remaining))%，\(line.note)"
+            let name = line.tag.map { "\(line.name) \($0)" } ?? line.name
+            return "\(name) 剩 \(percent(window.remaining))%，\(line.note)"
         }
         return spoken.isEmpty ? "AI 额度" : "AI 额度：" + spoken.joined(separator: "；")
     }

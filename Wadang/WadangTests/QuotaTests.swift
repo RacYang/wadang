@@ -230,7 +230,9 @@ struct QuotaTextTests {
     @Test func notes() {
         let gemini = DesignReadings.win(week, 0.15, 340_200)
         #expect(QuotaText.note(gemini, now: now) == "每周 · 3 天 22 小时后回满")
-        #expect(QuotaText.note(DesignReadings.win(week, 1, 340_200), now: now) == "已满")
+        // Every state says which window first.
+        #expect(QuotaText.note(DesignReadings.win(week, 1, 340_200), now: now) == "每周 · 已满")
+        #expect(QuotaText.note(DesignReadings.win(h5, 1, nil), now: now) == "5 小时 · 已满")
         #expect(QuotaText.note(DesignReadings.win(h5, 0, 5400), now: now) == "5 小时 · 1 小时 30 分后回满")
     }
 
@@ -254,11 +256,12 @@ struct QuotaBoardTests {
         let board = QuotaBoard(readings: DesignReadings.readings(), now: now)
         #expect(board.lines.map(\.kind) == [.main, .main, .main])
         #expect(board.lines.map(\.name) == ["Claude", "Codex", "Antigravity"])
-        // Antigravity's line is its tightest part, named in the note.
-        #expect(board.lines.map(\.note) == ["每周 · 4 天 14 小时后回满", "每周 · 1 天 5 小时后回满", "Gemini · 3 天 22 小时后回满"])
+        // Antigravity's line is its tightest part, named in its tag; every note reads the same way.
+        #expect(board.lines.map(\.note) == ["每周 · 4 天 14 小时后回满", "每周 · 1 天 5 小时后回满", "每周 · 3 天 22 小时后回满"])
+        #expect(board.lines.map(\.tag) == [nil, nil, "Gemini"])
         #expect(board.lines.allSatisfy { !$0.stale })
         // Claude 89%, Codex 87%, Antigravity's tightest 15%: the same as the lines.
-        #expect(board.glyph.map { ($0 * 100).rounded() } == [89, 87, 15])
+        #expect(board.glyph.map { $0.map { ($0 * 100).rounded() } } == [89, 87, 15])
         #expect(board.lines.map { ($0.window!.remaining * 100).rounded() } == [89, 87, 15])
         #expect(board.expandable == [.claude, .antigravity] && board.expanded == nil)
         // Each row 51 with 16 between providers; 20 above, 4 more under the last.
@@ -276,7 +279,8 @@ struct QuotaBoardTests {
         // With no quota of its own, Antigravity's row stays its tightest part, the parts under it.
         #expect(antigravity.lines.map(\.kind) == [.main, .main, .main, .sub, .sub])
         #expect(antigravity.lines.map(\.note) == ["每周 · 4 天 14 小时后回满", "每周 · 1 天 5 小时后回满",
-                                                  "Gemini · 3 天 22 小时后回满", "每周 · 3 天 22 小时后回满", "已满"])
+                                                  "每周 · 3 天 22 小时后回满", "每周 · 3 天 22 小时后回满", "5 小时 · 已满"])
+        #expect(antigravity.lines.map(\.tag) == [nil, nil, "Gemini", nil, nil])
         #expect(antigravity.lines.map(\.endsGroup) == [true, true, false, false, true])
         let tall: CGFloat = 20 + 67 + 67 + (51 + 12) + (44 + 10) + (44 + 16) + 4
         #expect(antigravity.cardHeight == tall)
@@ -296,14 +300,17 @@ struct QuotaBoardTests {
         #expect(board.provider(atY: 280) == nil)
     }
 
-    @Test func providersNotShownLeaveNoLineOrRow() {
+    @Test func providersNotShownLeaveNoRowButKeepTheirPlaceInTheGlyph() {
         let board = QuotaBoard(readings: [.codex: QuotaReading(quota: DesignReadings.codex, readAt: now)], now: now)
         #expect(board.lines.map(\.name) == ["Codex"])
-        #expect(board.glyph.map { ($0 * 100).rounded() } == [87])
+        #expect(board.glyph.map { $0.map { ($0 * 100).rounded() } } == [nil, 87, nil])
         let short: CGFloat = 20 + 67 + 4
         #expect(board.cardHeight == short)
+        // None signed in, or before the first reading: a blank row for each, three faint ladders.
         let none = QuotaBoard(readings: [:], now: now)
-        #expect(none.lines.isEmpty && none.glyph.isEmpty && none.cardHeight == QuotaBoard.emptyHeight)
+        #expect(none.lines.isEmpty && none.glyph == [nil, nil, nil])
+        let blank: CGFloat = 20 + 3 * (51 + 16) + 4
+        #expect(none.cardHeight == blank && QuotaBoard.placeholderHeight == blank)
     }
 
     @Test func anOldReadingSaysHowOld() {
@@ -312,9 +319,9 @@ struct QuotaBoardTests {
         let board = QuotaBoard(readings: readings, now: now, expanded: .claude)
         #expect(board.lines[0].stale && board.lines[1].stale && !board.lines[2].stale)
         #expect(board.lines[0].note == "每周 · 3 小时前更新")
-        #expect(board.lines[1].note == "已满 · 3 小时前更新")
+        #expect(board.lines[1].note == "每周 · 3 小时前更新")
         readings[.antigravity] = QuotaReading(quota: DesignReadings.antigravity, readAt: now.addingTimeInterval(-3 * 3600))
-        #expect(QuotaBoard(readings: readings, now: now).lines[2].note == "Gemini · 3 小时前更新")
+        #expect(QuotaBoard(readings: readings, now: now).lines[2].note == "每周 · 3 小时前更新")
         let recent = QuotaBoard(readings: DesignReadings.readings(at: now.addingTimeInterval(-10 * 60)), now: now)
         #expect(recent.lines.allSatisfy { !$0.stale })
     }
@@ -327,23 +334,23 @@ struct QuotaBoardTests {
         readings[.claude] = QuotaReading(quota: claude, readAt: now)
         let board = QuotaBoard(readings: readings, now: now)
         #expect(board.lines[0].window?.length == h5)
-        #expect(board.glyph.map { ($0 * 100).rounded() } == [0, 87, 15])
+        #expect(board.glyph.map { $0.map { ($0 * 100).rounded() } } == [0, 87, 15])
+        #expect(board.lines[0].note == "5 小时 · 1 小时 30 分后回满")
+        #expect(QuotaGlyph(remaining: board.glyph).lit == [0, 4, 1])
     }
 
-    @Test func barsNeverHideWhatIsLeft() {
-        #expect(QuotaGlyph.fill(0) == 0)
-        #expect(QuotaGlyph.fill(0.01) == 6)    // the round foot, 3 pt
-        #expect(QuotaGlyph.fill(0.5) == 14)
-        #expect(QuotaGlyph.fill(1) == 28)
-        #expect(QuotaGlyph.fill(1.2) == 28)
-        // The card's dots too: anything left lights one.
+    @Test func laddersAndDotsNeverHideWhatIsLeft() {
+        // The glyph's five rungs: anything left lights one, none only when nothing is.
+        #expect(QuotaGlyph(remaining: [0, 0.01, 0.5, 1, 1.2]).lit == [0, 1, 3, 5, 5])
+        #expect(QuotaGlyph(remaining: [nil, 0.5, nil]).lit == [nil, 3, nil])
+        // The card's dots too.
         #expect(QuotaBoard.litDots(0.004, of: 20) == 0)
         #expect(QuotaBoard.litDots(0.01, of: 20) == 1)
         #expect(QuotaBoard.litDots(0.5, of: 20) == 10)
         #expect(QuotaBoard.litDots(1.2, of: 20) == 20)
-        // Redrawn only when a bar moves by half a point.
-        #expect(QuotaGlyph(remaining: [0.5]) == QuotaGlyph(remaining: [0.505]))
-        #expect(QuotaGlyph(remaining: [0.5]) != QuotaGlyph(remaining: [0.55]))
+        // Redrawn only when a rung lights or goes out.
+        #expect(QuotaGlyph(remaining: [0.5]) == QuotaGlyph(remaining: [0.55]))
+        #expect(QuotaGlyph(remaining: [0.5]) != QuotaGlyph(remaining: [0.75]))
     }
 
     @Test func fullPartsFoldFirstWhenTheCardIsFull() {

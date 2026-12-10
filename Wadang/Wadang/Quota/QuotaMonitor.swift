@@ -24,8 +24,6 @@ final class QuotaMonitor {
     static let openGap: TimeInterval = 60
 
     private(set) var ledger = QuotaLedger()
-    /// Providers still being asked for the first time since launch.
-    private(set) var firstRound = Set(QuotaProvider.allCases)
     /// When the last ask came back, however it went: what is shown also moves with time (a window
     /// whose reset has passed is full again), so the menu bar is redrawn then too.
     private(set) var settledAt = Date.distantPast
@@ -42,8 +40,6 @@ final class QuotaMonitor {
         appVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         claude = ClaudeSource(appVersion: appVersion)
     }
-
-    var isLoading: Bool { ledger.readings.isEmpty && !firstRound.isEmpty }
 
     func start() {
         refresh()
@@ -66,7 +62,6 @@ final class QuotaMonitor {
                 let outcome = await fetch(provider)
                 ledger.apply(outcome, for: provider, at: .now)
                 inFlight.remove(provider)
-                firstRound.remove(provider)
                 settledAt = .now
             }
         }
