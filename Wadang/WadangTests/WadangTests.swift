@@ -147,7 +147,7 @@ struct IconTests {
         let icon = BatteryIcon(status: status(sample()))
         #expect(icon.mark == .arrowOut)
         #expect(icon.solidWidth == 0)
-        #expect(icon.lossWidth == 3.5) // 16% of 21pt, rounded to 0.5pt
+        #expect(icon.lossWidth == 3.5) // 16% of 23pt, rounded to 0.5pt
     }
 
     @Test func tinyFlowStillVisible() {
@@ -158,7 +158,7 @@ struct IconTests {
 
     @Test func gainNeverPassesFull() {
         let icon = BatteryIcon(status: status(sample(batteryPower: 90000, percent: 90)))
-        #expect(icon.solidWidth + icon.gainWidth <= BatteryIcon.innerRect.width)
+        #expect(icon.solidWidth + icon.gainWidth <= BatteryIcon.body.width)
     }
 
     @Test func smallPowerChangesKeepTheSameIcon() {
@@ -170,8 +170,8 @@ struct IconTests {
     @Test func arrowsAreCentredInTheBattery() {
         for mark in [BatteryIcon.Mark.arrowIn, .arrowOut] {
             let xs = BatteryIcon.chevron(mark).map(\.x), ys = BatteryIcon.chevron(mark).map(\.y)
-            #expect(abs((xs.min()! + xs.max()!) / 2 - BatteryIcon.innerRect.midX) < 1e-9)
-            #expect(abs((ys.min()! + ys.max()!) / 2 - BatteryIcon.innerRect.midY) < 1e-9)
+            #expect(abs((xs.min()! + xs.max()!) / 2 - BatteryIcon.body.midX) < 1e-9)
+            #expect(abs((ys.min()! + ys.max()!) / 2 - BatteryIcon.body.midY) < 1e-9)
         }
     }
 
@@ -241,14 +241,14 @@ struct RhythmTests {
 @MainActor
 struct TextAndAveragingTests {
     @Test func timeLine() {
-        #expect(BatteryText.time(status(sample())) == "约 18 分钟后耗尽")
-        #expect(BatteryText.time(status(sample(batteryPower: 19200, percent: 42, toFull: 95))) == "约 1 小时 35 分钟后充满")
+        #expect(BatteryText.time(status(sample())) == "18 分钟后耗尽")
+        #expect(BatteryText.time(status(sample(batteryPower: 19200, percent: 42, toFull: 95))) == "1 小时 35 分后充满")
         #expect(BatteryText.time(status(sample(batteryPower: 0, percent: 80))) == nil)
     }
 
     @Test func durations() {
         #expect(BatteryText.duration(18) == "18 分钟")
-        #expect(BatteryText.duration(80) == "1 小时 20 分钟")
+        #expect(BatteryText.duration(80) == "1 小时 20 分")
         #expect(BatteryText.duration(120) == "2 小时")
     }
 

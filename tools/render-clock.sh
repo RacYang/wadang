@@ -8,5 +8,5 @@ B=build/render-clock-bin
 mkdir -p "$B" build/render
 cp tools/render-clock.swift "$B/main.swift"
 swiftc -O -o "$B/render" $S/Battery/*.swift $S/Clock/*.swift $S/StatusItem/BatteryIcon.swift \
-    $S/StatusItem/BatteryPanel.swift $S/StatusItem/ClockPanel.swift $S/StatusItem/Card.swift "$B/main.swift"
+    $S/StatusItem/BatteryPanel.swift $S/StatusItem/AppLabel.swift $S/StatusItem/DialPrint.swift $S/StatusItem/ClockPanel.swift $S/StatusItem/Card.swift "$B/main.swift"
 "$B/render" build/render/clock.png build/render/clock-replay.png

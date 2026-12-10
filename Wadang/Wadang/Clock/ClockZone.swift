@@ -45,13 +45,6 @@ nonisolated enum ClockText {
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
 
-    /// "12月3日 周四".
-    static func date(_ date: Date, in zone: TimeZone) -> String {
-        let parts = calendar(zone).dateComponents([.month, .day, .weekday], from: date)
-        let weekdays = ["日", "一", "二", "三", "四", "五", "六"]
-        return "\(parts.month ?? 1)月\(parts.day ?? 1)日 周\(weekdays[((parts.weekday ?? 1) - 1) % 7])"
-    }
-
     /// City name ("东京", "洛杉矶"). Zones without a city (`Etc/GMT+5`, `GMT`) fall back to the
     /// offset.
     static func city(_ zone: TimeZone, at date: Date = Date()) -> String {

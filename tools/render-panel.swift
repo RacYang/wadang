@@ -101,7 +101,7 @@ MainActor.assumeIsolated {
     let heavy = status(props(power: -9_000, connected: true, percent: 41, load: 42_000, adapterIn: 33_000))
     let light = status(props(power: -5_000, connected: false, percent: 63, load: 5_000, adapterIn: 0))
     func ring(_ s: BatteryStatus, _ apps: [(group: AppGroup, watts: Double)]) -> UseRing {
-        UseRing(load: s.loadWatts!, apps: apps)
+        UseRing(load: s.loadWatts!, apps: apps, ticks: BatteryDial.marks)
     }
     let uses: [(String, BatteryStatus, UseRing, Double)] = [
         ("0.25", busy, ring(busy, quiet), 0.25),

@@ -10,17 +10,17 @@ A row of small, carefully drawn widgets for the macOS menu bar.
 
 <p align="center">
   <img src="docs/images/battery.png" width="300" alt="Battery card: charge dial with supply and use watts">
-  <img src="docs/images/clock.png" width="300" alt="Clock card: the sun's path across the selected city's day">
-  <img src="docs/images/quota.png" width="300" alt="AI quota card: a row per service, what is left as a big figure, one opened to its sub-quotas">
+  <img src="docs/images/clock.png" width="300" alt="Clock card: a 24-hour dial with the sun on its hand and the ticks as long as the sun is high">
+  <img src="docs/images/quota.png" width="300" alt="AI quota card: one dial split per service, what is left of each as a figure">
 </p>
 
 ## Widgets
 
-**Battery** replaces the system battery icon and sits where it used to be. The icon shows not just the charge level but where it is heading: a short preview of the next half hour, with an arrow when charging. Click it for a dial with the charge level, time to full or empty, and how many watts the charger supplies and the Mac uses, each with its own pulse of current. Tap the watts used and the same ring turns into where the power goes: the apps using the most, each a run of the ring in proportion to its watts.
+**Battery** replaces the system battery icon and sits where it used to be. The icon, a capsule without an outline, shows not just the charge level but where it is heading: a short preview of the next half hour, with an arrow in or out. Click it for a dial with the charge level, time to full or empty, and how many watts the charger supplies and the Mac uses, each with its own pulse of current. Tap the watts used and the same ring turns into where the power goes: the apps using the most, each a run of the ring in proportion to its watts.
 
-**Clock** adds a clock for any time zone. Click it to see that city's day: the real path of the sun from midnight to midnight, the moon in its actual phase, and where your local time falls on the same day.
+**Clock** adds a clock for any time zone. Click it for a 24-hour dial of that city's day: the sun on the hand, each tick as long as the sun is high at that hour, the moon in its actual phase, and where your local time falls on the same day.
 
-**AI quota** shows what is left of your Claude Code, Codex and Antigravity plans, for whichever of them are installed and signed in on this Mac. In the menu bar it is a small ladder of five steps per service (Claude Code, Codex, Antigravity, left to right), lit for what is left of its tightest quota; a service you are not signed in to stays faint. Click it for a row per signed-in service with that same quota: what is left as a big figure, a line of dots, and which quota it is and when it refills; click a service to open its sub-quotas under it. The small mark under the dots is where you would be if you spread the quota evenly until it refills; when you are using it faster than that, the row turns amber, and a quota used up shows its dots as rings.
+**AI quota** shows what is left of your Claude Code, Codex and Antigravity plans, for whichever of them are installed and signed in on this Mac. In the menu bar it is a small open ring split per service, each part lit for what is left of its tightest quota; a service you are not signed in to stays faint. Click it for the same ring as a dial: per service a run of ticks with what is left as a figure, and a small mark where you would be if you spread the quota evenly until it refills; when you are using it faster than that, the part turns amber. Click a service to turn the dial into its own quotas.
 
 More widgets will follow.
 
@@ -28,7 +28,7 @@ More widgets will follow.
 
 Download the latest `.dmg` from [Releases](https://github.com/RacYang/wadang/releases), open it and drag Wadang to Applications. The app is signed with Developer ID and notarized by Apple.
 
-To replace the system battery icon, turn it off in System Settings › Control Center › Battery › Show in Menu Bar, then hold ⌘ and drag Wadang's icon where you want it. The AI quota item first appears at the left end of the menu bar icons; ⌘-drag it next to the clock and macOS keeps it there. "Open at Login" and "Check for Updates" (检查更新…) are in the menu that opens on right-click. When a newer version is out, that item turns into a download link for its dmg; open it and drag the new Wadang over the old one.
+To replace the system battery icon, turn it off in System Settings › Control Center › Battery › Show in Menu Bar, then hold ⌘ and drag Wadang's icon where you want it. The AI quota item first appears at the left end of the menu bar icons; ⌘-drag it next to the clock and macOS keeps it there. Right-click any item to choose which items show (菜单栏显示) and, on the AI quota item, which services count (额度显示). "Open at Login" and "Check for Updates" (检查更新…) are in the menu that opens on right-click. When a newer version is out, that item turns into a download link for its dmg; open it and drag the new Wadang over the old one.
 
 **Requirements:** macOS 26 or later. The interface is currently in Simplified Chinese only.
 

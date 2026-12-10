@@ -1,20 +1,20 @@
+import AppKit
 import SwiftUI
 
 /// The clock card, drawn from a snapshot so every state can be rendered without a live clock.
 ///
-/// Above: the city (click to pick another zone), the date, and the time large. Below, one graphic:
-/// the shown place's whole local day as one continuous wave, the sun's real height from midnight at
-/// the left to midnight at the right, at one scale above and below a horizon line, so a winter day
-/// is a low arc over a deep night. The wave is drawn in the light of each moment and lit up to now;
-/// the sun sits on it at now, and the only atmosphere is the glow where the sun meets the horizon.
-/// While it is up the real moon is at now as well. When the clock is not following the system, a
-/// hollow ring at here's own hour and sun height is here.
+/// A 24-hour dial in the shared printing (`DialPrint`): midnight at both ends of the track, noon at
+/// the top, a tick every half hour. Each tick is as long as the sun is high in the shown city at
+/// that moment, in that moment's light, so the track itself is the day; ticks up to now are lit.
+/// One 24-hour hand points at now, the sun on its tip. The time sits at six o'clock with the city
+/// under it (click to pick another zone); the real moon, in its phase, sits in the ring's opening.
+/// When the clock is not following the system, a hollow ring on the track is here, at its own hour.
 ///
 /// Each time the card opens, and after another city is picked, the day replays once: only time moves.
-/// `reveal` runs from 0 to 1 and the time, the sun and the lit wave run from the shown city's
-/// midnight to now. Then `settle` runs from 0 to 1 and what is not the sun's day (the moon, here
-/// and its label) fades in where it is now. Then the card is still.
-struct ClockSunContent: View, Animatable {
+/// `reveal` runs from 0 to 1 and the time, the hand and the lit ticks run from the shown city's
+/// midnight to now. Then `settle` runs from 0 to 1 and the moon and here fade in. Then the card is
+/// still.
+struct ClockDialContent: View, Animatable {
     let now: Date
     let zone: ClockZone
     var system: TimeZone = .autoupdatingCurrent
@@ -32,79 +32,39 @@ struct ClockSunContent: View, Animatable {
 
     /// Sunlight, the card's one colour: the sun high in the sky.
     static let sunlight = Color(red: 1.0, green: 0.92, blue: 0.80)
-    /// Moonlight: a cool silver, always quieter than the sun.
+    /// Moonlight: a cool silver, used only for the moon.
     static let moonlight = Color(red: 0.84, green: 0.88, blue: 0.96)
-
-    private let width = Card.size.width, height = Card.size.height
-    /// About how wide 「本地 00:00」 is.
-    private static let localLabelWidth: CGFloat = 56
-    /// The band the whole day's wave fills, crest to trough.
-    private static let waveTop: CGFloat = 128, waveBottom: CGFloat = 244
 
     var body: some View {
         let shown = zone.resolved(system: system)
         let place = ZoneLocations.location(of: shown, in: locations)
-        let wave = Wave(day: Sun.day(of: now, in: shown), path: place.map { Sun.path(over: Sun.day(of: now, in: shown), at: $0) } ?? [],
-                        left: 22, right: width - 22, top: Self.waveTop, bottom: Self.waveBottom)
+        let day = Sun.day(of: now, in: shown)
         let progress = min(1, max(0, reveal)), settled = min(1, max(0, settle))
         // The shown city replays its today from midnight; nothing else moves with it.
-        let moment = Self.replayed(now, day: wave.day, progress)
-        let sunAltitude = place.map { Sun.altitude(at: moment, at: $0) }
-        let sun = sunAltitude.map { CGPoint(x: wave.x(moment), y: wave.y($0)) }
-        let here = isComparing ? ZoneLocations.location(of: system, in: locations) : nil
-        let localDay = Sun.day(of: now, in: system)
-        let localPoint = here.map { here in
-            CGPoint(x: wave.left + CGFloat(now.timeIntervalSince(localDay.start) / localDay.duration) * (wave.right - wave.left),
-                    y: wave.clamped(Sun.altitude(at: now, at: here)))
-        }
-        let labelOnLeft = localLabelOnLeft(localPoint, sun: place.map { CGPoint(x: wave.x(now), y: wave.y(Sun.altitude(at: now, at: $0))) })
+        let moment = day.start.addingTimeInterval(now.timeIntervalSince(day.start) * progress)
+        let city = ClockText.city(shown, at: now)
         ZStack(alignment: .topLeading) {
             Canvas { ctx, _ in
-                if let sunAltitude, let sun { drawGlow(&ctx, sun: sun, altitude: sunAltitude, horizon: wave.horizon) }
-                drawHorizon(&ctx, wave: wave)
-                drawWave(&ctx, wave, lit: moment)
+                drawTicks(&ctx, day: day, place: place, lit: moment)
+                drawNumerals(&ctx, day: day, zone: shown)
                 if let place, settled > 0 {
-                    drawMoon(&ctx, x: wave.x(moment), Moon.look(at: moment, at: place), south: place.latitude < 0, wave: wave, opacity: settled)
+                    drawMoon(&ctx, Moon.look(at: now, at: place), south: place.latitude < 0, opacity: settled)
                 }
-                if let localPoint, settled > 0 { drawLocal(&ctx, localPoint, opacity: settled) }
-                if let sunAltitude, let sun { drawSun(&ctx, sun, altitude: sunAltitude) }
-                drawHours(&ctx, wave: wave)
+                if isComparing, settled > 0 { drawHere(&ctx, day: day, zone: shown, hand: moment, opacity: settled) }
+                drawHand(&ctx, day: day, place: place, at: moment)
+                DialPrint.figure(&ctx, ClockText.time(moment, in: shown), unit: nil, centerX: DialPrint.center.x,
+                                 capTop: DialPrint.figureTop)
+                DialPrint.caption(&ctx, city, symbol: isFollowing ? "location.fill" : nil, chevron: .down)
             }
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .center) {
-                    cityButton(shown)
-                    Spacer()
-                    Text(ClockText.date(now, in: shown))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.38))
-                }
-                .frame(height: 22)
-                Text(ClockText.time(moment, in: shown))
-                    .font(.system(size: 40, weight: .medium))
-                    .monospacedDigit()
-                    .tracking(-0.5)
-                    .foregroundStyle(.white)
-            }
-            .padding(.leading, 14)
-            .padding(.trailing, 22)
-            .frame(width: width, alignment: .leading)
-            .offset(y: 17)
-            if let localPoint {
-                Text("本地 \(ClockText.time(now, in: system))")
-                    .font(.system(size: 10, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.5))
-                    .fixedSize()
-                    // A dark edge keeps it readable where it crosses the wave.
-                    .shadow(color: Card.background, radius: 1.5)
-                    .shadow(color: Card.background, radius: 1.5)
-                    .frame(width: 100, alignment: labelOnLeft ? .trailing : .leading)
-                    .position(x: labelOnLeft ? localPoint.x - 9 - 50 : localPoint.x + 9 + 50, y: localPoint.y)
-                    .opacity(settled)
-            }
+            let frame = Self.cityFrame(city, following: isFollowing)
+            Button(action: onPickCity) { Color.clear.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .frame(width: frame.width + 16, height: frame.height + 10)
+                .position(x: frame.midX, y: frame.midY)
+                .accessibilityLabel("\(ClockText.time(now, in: shown))，时区：\(city)\(isFollowing ? "，跟随系统" : "")")
         }
-        .frame(width: width, height: height)
+        .frame(width: Card.size.width, height: Card.size.height)
         .background(Card.background)
         .environment(\.colorScheme, .dark)
     }
@@ -117,81 +77,27 @@ struct ClockSunContent: View, Animatable {
         return ClockText.minutesAhead(fixed, of: system, at: now) != 0
     }
 
-    private func cityButton(_ shown: TimeZone) -> some View {
-        Button(action: onPickCity) {
-            HStack(spacing: 4) {
-                if isFollowing {
-                    Image(systemName: "location.fill").font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.4))
-                }
-                Text(ClockText.city(shown, at: now))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.62))
-                Image(systemName: "chevron.down").font(.system(size: 7.5, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.3))
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("时区：\(ClockText.city(shown, at: now))\(isFollowing ? "，跟随系统" : "")")
+    /// Where the city line sits, for its click area.
+    static func cityFrame(_ city: String, following: Bool) -> CGRect {
+        let width = DialPrint.advance(city, DialPrint.lineFont), lead: CGFloat = following ? 12 : 0, trail: CGFloat = 11
+        let font = DialPrint.lineFont
+        return CGRect(x: DialPrint.center.x - (lead + width + trail) / 2, y: DialPrint.lineBaseline - font.ascender,
+                      width: lead + width + trail, height: font.ascender - font.descender)
     }
 
-    /// The moment `progress` of the way from the start of `day` to `now`.
-    private static func replayed(_ now: Date, day: DateInterval, _ progress: Double) -> Date {
-        day.start.addingTimeInterval(now.timeIntervalSince(day.start) * progress)
-    }
-
-    /// Which side of its mark the local label takes, decided once from where things end up so it
-    /// never flips mid-replay: the right, unless the card's edge or the sun is in the way there.
-    private func localLabelOnLeft(_ point: CGPoint?, sun: CGPoint?) -> Bool {
-        guard let point else { return false }
-        let w = Self.localLabelWidth
-        let roomLeft = point.x > 9 + w + 8, roomRight = point.x < width - 9 - w - 8
-        guard roomLeft else { return false }
-        guard roomRight else { return true }
-        guard let sun else { return false }
-        return sun.x > point.x && sun.x < point.x + 9 + w + 8 && abs(sun.y - point.y) < 12
-    }
-
-    // MARK: Geometry
-
-    /// The shown place's local day laid across the card, midnight to midnight, and the sun's height
-    /// over it by the sine of its altitude, one scale above and below the horizon, stretched so the
-    /// day's highest and lowest points touch the top and bottom of the band.
-    private struct Wave {
-        let day: DateInterval
-        let path: [(date: Date, altitude: Double)]
-        let left: CGFloat, right: CGFloat, top: CGFloat, bottom: CGFloat
-        let horizon: CGFloat, scale: CGFloat
-
-        init(day: DateInterval, path: [(date: Date, altitude: Double)], left: CGFloat, right: CGFloat, top: CGFloat, bottom: CGFloat) {
-            (self.day, self.path, self.left, self.right, self.top, self.bottom) = (day, path, left, right, top, bottom)
-            let sines = path.map { sin($0.altitude * .pi / 180) }
-            // With no sun to go by, the horizon sits in the middle of the band.
-            let highest = sines.max() ?? 0.5, lowest = sines.min() ?? -0.5
-            scale = (bottom - top) / CGFloat(max(0.2, highest - lowest))
-            horizon = top + CGFloat(highest) * scale
-        }
-
-        func x(_ date: Date) -> CGFloat {
-            left + CGFloat(date.timeIntervalSince(day.start) / day.duration) * (right - left)
-        }
-
-        func y(_ altitude: Double) -> CGFloat { horizon - CGFloat(sin(altitude * .pi / 180)) * scale }
-
-        /// For what is not the shown sun (the moon, here's sun), which may go higher or lower.
-        func clamped(_ altitude: Double) -> CGFloat { min(max(y(altitude), top - 6), bottom + 6) }
+    /// Where a moment falls on the track: its share of the local day, so the day the clocks change
+    /// is laid out at its real length.
+    private static func angle(_ date: Date, in day: DateInterval) -> Double {
+        DialPrint.angle(min(1, max(0, date.timeIntervalSince(day.start) / day.duration)))
     }
 
     /// The light of a moment by the sun's altitude: warm white high up, amber near the horizon,
     /// rose in twilight, blue at night.
-    static func light(_ altitude: Double) -> Color {
+    static func light(_ altitude: Double) -> NSColor {
         typealias RGB = (Double, Double, Double)
-        func mix(_ a: RGB, _ b: RGB, _ t: Double) -> Color {
+        func mix(_ a: RGB, _ b: RGB, _ t: Double) -> NSColor {
             let t = min(1, max(0, t))
-            return Color(red: a.0 + (b.0 - a.0) * t, green: a.1 + (b.1 - a.1) * t, blue: a.2 + (b.2 - a.2) * t)
+            return NSColor(srgbRed: a.0 + (b.0 - a.0) * t, green: a.1 + (b.1 - a.1) * t, blue: a.2 + (b.2 - a.2) * t, alpha: 1)
         }
         let high: RGB = (1.0, 0.92, 0.80), low: RGB = (1.0, 0.60, 0.34)
         let rose: RGB = (0.93, 0.42, 0.45), night: RGB = (0.46, 0.55, 0.85)
@@ -200,98 +106,101 @@ struct ClockSunContent: View, Animatable {
         return mix(night, rose, (altitude + 18) / 12)
     }
 
-    // MARK: Drawing
+    // MARK: drawing
 
-    /// Light where the sun meets the horizon: a long low bloom in the colour of the moment,
-    /// strongest at sunrise and sunset, gentle at noon, gone in the deep night.
-    private func drawGlow(_ ctx: inout GraphicsContext, sun: CGPoint, altitude: Double, horizon: CGFloat) {
-        guard altitude > -14 else { return }
-        let color = Self.light(altitude)
-        let near = max(0, 1 - abs(altitude) / 18)
-        let strength = (0.25 + 0.75 * near) * min(1, (altitude + 14) / 6)
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 22))
-            layer.fill(Path(ellipseIn: CGRect(x: sun.x - 110, y: horizon - 16, width: 220, height: 32)),
-                       with: .color(color.opacity(0.55 * strength)))
-        }
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 8))
-            layer.fill(Path(ellipseIn: CGRect(x: sun.x - 60, y: horizon - 3, width: 120, height: 6)),
-                       with: .color(color.opacity(0.7 * strength)))
-        }
-    }
-
-    /// A hairline horizon, fading out at both ends.
-    private func drawHorizon(_ ctx: inout GraphicsContext, wave: Wave) {
-        var line = Path()
-        line.move(to: CGPoint(x: wave.left, y: wave.horizon))
-        line.addLine(to: CGPoint(x: wave.right, y: wave.horizon))
-        ctx.stroke(line, with: .linearGradient(Gradient(stops: [
-            .init(color: .white.opacity(0), location: 0), .init(color: .white.opacity(0.2), location: 0.12),
-            .init(color: .white.opacity(0.2), location: 0.88), .init(color: .white.opacity(0), location: 1),
-        ]), startPoint: CGPoint(x: wave.left, y: 0), endPoint: CGPoint(x: wave.right, y: 0)), lineWidth: 0.5)
-    }
-
-    /// The whole day as one line of one weight, shaded along its length in each moment's light:
-    /// bright and glowing up to `lit`, quiet after it.
-    private func drawWave(_ ctx: inout GraphicsContext, _ wave: Wave, lit: Date) {
-        let path = wave.path
-        guard let first = path.first, let last = path.last, path.count > 1 else { return }
-        func line(_ points: ArraySlice<(date: Date, altitude: Double)>, to end: Date?) -> Path {
-            var p = Path()
-            for (i, s) in points.enumerated() {
-                let point = CGPoint(x: wave.x(s.date), y: wave.y(s.altitude))
-                i == 0 ? p.move(to: point) : p.addLine(to: point)
+    /// A tick every half hour from midnight, a major every two hours. By day a tick grows in from
+    /// the outer hairline as far as the sun is high, the day's highest reaching 15pt inside the
+    /// track; by night it keeps to the outer 6pt. Ticks up to `lit` are lit (night ones at 60%);
+    /// the rest at 40% (night 26%). A zone with no city has no sun: plain ticks, white.
+    private func drawTicks(_ ctx: inout GraphicsContext, day: DateInterval, place: GeoPoint?, lit: Date) {
+        DialPrint.hairlines(&ctx)
+        let step: TimeInterval = 1800
+        let dates = stride(from: 0, through: day.duration + 1, by: step).map { day.start.addingTimeInterval($0) }
+        let altitudes = place.map { place in dates.map { Sun.altitude(at: $0, at: place) } }
+        let highest = max(1, altitudes?.max() ?? 1)
+        var marks: [DialPrint.Mark] = []
+        for (i, date) in dates.enumerated() {
+            let a = Self.angle(date, in: day), major = i % 4 == 0, isLit = date <= lit
+            guard let altitude = altitudes?[i] else {
+                marks.append(isLit ? DialPrint.mark(a, major: major, color: .white, glow: 0.85) : DialPrint.unlit(a, major: major))
+                continue
             }
-            if let end, let sun = points.last, let after = path.first(where: { $0.date > sun.date }) {
-                // End exactly at `lit`, between two samples, so the lit line meets the sun.
-                let f = end.timeIntervalSince(sun.date) / after.date.timeIntervalSince(sun.date)
-                p.addLine(to: CGPoint(x: wave.x(end), y: wave.y(sun.altitude + (after.altitude - sun.altitude) * f)))
+            let up = altitude >= 0
+            let from = up ? DialPrint.inner - 15 * CGFloat(altitude / highest) : DialPrint.outer - 6
+            let opacity = isLit ? (up ? 1 : 0.6) : (up ? 0.4 : 0.26)
+            marks.append(DialPrint.Mark(angle: a, from: from,
+                                        width: major ? 1.8 : 1.1,
+                                        color: Self.light(altitude).withAlphaComponent(opacity), glow: isLit ? 0.85 : 0))
+        }
+        DialPrint.draw(&ctx, marks)
+    }
+
+    /// 6, 12 and 18, thin, inside the track at their own hours.
+    private func drawNumerals(_ ctx: inout GraphicsContext, day: DateInterval, zone: TimeZone) {
+        for numeral in Self.numerals(day: day, zone: zone) {
+            DialPrint.text(&ctx, numeral.text, Self.numeralFont, .white.withAlphaComponent(0.42), x: numeral.frame.minX,
+                           baseline: numeral.frame.maxY)
+        }
+    }
+
+    private static let numeralFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .light)
+
+    /// Each numeral and its cap-height box.
+    private static func numerals(day: DateInterval, zone: TimeZone) -> [(text: String, frame: CGRect)] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let font = numeralFont
+        return [6, 12, 18].compactMap { hour in
+            guard let date = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day.start) else { return nil }
+            let p = DialPrint.point(angle(date, in: day), DialPrint.inner - 30), s = "\(hour)", w = DialPrint.advance(s, font)
+            return (s, CGRect(x: p.x - w / 2, y: p.y - font.capHeight / 2, width: w, height: font.capHeight))
+        }
+    }
+
+    /// The 24-hour hand: a slim shaft out to the track, the sun on its tip, in its own light; below
+    /// the horizon a ring in the colour of the night. With no sun to go by, a small white dot.
+    private func drawHand(_ ctx: inout GraphicsContext, day: DateInterval, place: GeoPoint?, at moment: Date) {
+        let a = Self.angle(moment, in: day), c = DialPrint.point(a, DialPrint.middle)
+        let altitude = place.map { Sun.altitude(at: moment, at: $0) }
+        let up = altitude.map { $0 >= Sun.horizon } ?? true
+        DialPrint.hand(&ctx, angle: a, tip: DialPrint.middle - (up ? 5 : 4.5), blade: nil, shaft: 1.4)
+        DialPrint.pivot(&ctx)
+        guard let altitude else {
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2.6, y: c.y - 2.6, width: 5.2, height: 5.2)), with: .color(.white))
+            return
+        }
+        let color = Color(nsColor: Self.light(altitude))
+        if up {
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 30, y: c.y - 30, width: 60, height: 60)),
+                     with: .radialGradient(Gradient(colors: [color.opacity(0.35), color.opacity(0.06), .clear]),
+                                           center: c, startRadius: 0, endRadius: 30))
+            ctx.drawLayer { layer in
+                layer.addFilter(.shadow(color: color.opacity(0.9), radius: 3))
+                layer.fill(Path(ellipseIn: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10)), with: .color(color))
             }
-            return p
-        }
-        let x0 = wave.x(first.date), x1 = wave.x(last.date)
-        func shading(_ up: Double, _ down: Double) -> GraphicsContext.Shading {
-            .linearGradient(Gradient(stops: path.map { s in
-                .init(color: Self.light(s.altitude).opacity(s.altitude >= 0 ? up : down), location: (wave.x(s.date) - x0) / (x1 - x0))
-            }), startPoint: CGPoint(x: x0, y: 0), endPoint: CGPoint(x: x1, y: 0))
-        }
-        let style = StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
-        let split = path.firstIndex { $0.date > lit } ?? path.endIndex
-        if split < path.endIndex { ctx.stroke(line(path[max(0, split - 1)...], to: nil), with: shading(0.32, 0.2), style: style) }
-        guard split > 0 else { return }
-        let lived = line(path[..<split], to: split < path.endIndex ? lit : nil), shade = shading(1, 0.55)
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 3))
-            layer.stroke(lived, with: shade, lineWidth: 2.5)
-        }
-        ctx.stroke(lived, with: shade, style: style)
-    }
-
-    /// 00, 06, 12, 18 and 24 along the foot of the card.
-    private func drawHours(_ ctx: inout GraphicsContext, wave: Wave) {
-        for hour in stride(from: 0, through: 24, by: 6) {
-            let x = wave.x(wave.day.start.addingTimeInterval(Double(hour) / 24 * wave.day.duration))
-            ctx.draw(Text(String(format: "%02d", hour)).font(.system(size: 9, weight: .medium)).monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.28)),
-                     at: CGPoint(x: x, y: height - 22))
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2.6, y: c.y - 2.6, width: 5.2, height: 5.2)), with: .color(.white))
+        } else {
+            let ring = CGRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)
+            ctx.fill(Path(ellipseIn: ring.insetBy(dx: -2, dy: -2)), with: .color(Card.background))
+            ctx.stroke(Path(ellipseIn: ring), with: .color(color.opacity(0.9)), lineWidth: 1.2)
         }
     }
 
-    /// The moon at now while it is up, in its real phase: the lit part in moonlight with a soft glow
-    /// as bright as it is full, the rest faint. Waxing is lit on the right in the northern
-    /// hemisphere, on the left in the south.
-    private func drawMoon(_ ctx: inout GraphicsContext, x: CGFloat, _ look: Moon.Look, south: Bool, wave: Wave, opacity: Double) {
-        guard look.altitude >= Moon.horizon else { return }
-        // Rises and sets softly over its first two degrees rather than popping in.
-        let rise = min(1, (look.altitude - Moon.horizon) / 2) * opacity
-        let c = CGPoint(x: x, y: wave.clamped(look.altitude)), r: CGFloat = 4.5
+    /// The moon in the ring's opening, like a watch's moon-phase window: the real moon of the shown
+    /// city, the lit part in moonlight with a soft glow as bright as it is full, the rest faint.
+    /// Waxing is lit on the right in the northern hemisphere, on the left in the south. Below the
+    /// horizon it is at 40%, easing over its first two degrees.
+    private func drawMoon(_ ctx: inout GraphicsContext, _ look: Moon.Look, south: Bool, opacity: Double) {
+        let up = min(1, max(0, (look.altitude - Moon.horizon) / 2))
+        var c2 = ctx
+        c2.opacity = opacity * (0.4 + 0.6 * up)
+        let c = CGPoint(x: DialPrint.center.x, y: DialPrint.openingY), r: CGFloat = 4.5
         let disc = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-        ctx.drawLayer { layer in
+        c2.drawLayer { layer in
             layer.addFilter(.blur(radius: 6))
-            layer.fill(disc, with: .color(Self.moonlight.opacity(0.4 * look.illumination * rise)))
+            layer.fill(disc, with: .color(Self.moonlight.opacity(0.4 * look.illumination)))
         }
-        ctx.fill(disc, with: .color(Self.moonlight.opacity(0.16 * rise)))
+        c2.fill(disc, with: .color(Self.moonlight.opacity(0.16)))
         let side: CGFloat = look.waxing != south ? 1 : -1
         let terminator = r * CGFloat(1 - 2 * look.illumination)
         var lit = Path()
@@ -306,30 +215,55 @@ struct ClockSunContent: View, Animatable {
             lit.addLine(to: CGPoint(x: c.x + side * terminator * CGFloat(sin(t)), y: c.y + r * CGFloat(cos(t))))
         }
         lit.closeSubpath()
-        ctx.fill(lit, with: .color(Self.moonlight.opacity(0.92 * rise)))
+        c2.fill(lit, with: .color(Self.moonlight.opacity(0.92)))
     }
 
-    /// Here: a hollow ring at its own hour, at the height of its own sun.
-    private func drawLocal(_ ctx: inout GraphicsContext, _ p: CGPoint, opacity: Double) {
+    /// Here: a hollow ring on the outer hairline at here's own hour, "本地 01:16" inside it, clear of
+    /// the numerals, the hand and the time: if straight inward is taken, it slides a little along the
+    /// track; near midnight, where all of that is the time, it goes up beside the track.
+    private func drawHere(_ ctx: inout GraphicsContext, day: DateInterval, zone: TimeZone, hand: Date, opacity: Double) {
+        var c = ctx
+        c.opacity = opacity
+        let localDay = Sun.day(of: now, in: system)
+        let a = Self.angle(now, in: localDay), p = DialPrint.point(a, DialPrint.outer)
         let ring = CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)
-        ctx.fill(Path(ellipseIn: ring.insetBy(dx: -2, dy: -2)), with: .color(Card.background.opacity(opacity)))
-        ctx.stroke(Path(ellipseIn: ring), with: .color(.white.opacity(0.55 * opacity)), lineWidth: 1)
-    }
-
-    /// There: the sun in its own light with a soft corona and a white core; below the horizon a
-    /// ring in the colour of the night.
-    private func drawSun(_ ctx: inout GraphicsContext, _ c: CGPoint, altitude: Double) {
-        let color = Self.light(altitude)
-        if altitude >= Sun.horizon {
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 30, y: c.y - 30, width: 60, height: 60)),
-                     with: .radialGradient(Gradient(colors: [color.opacity(0.35), color.opacity(0.06), .clear]),
-                                           center: c, startRadius: 0, endRadius: 30))
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10)), with: .color(color))
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2.6, y: c.y - 2.6, width: 5.2, height: 5.2)), with: .color(.white))
+        c.fill(Path(ellipseIn: ring.insetBy(dx: -2, dy: -2)), with: .color(Card.background))
+        c.stroke(Path(ellipseIn: ring), with: .color(.white.opacity(0.55)), lineWidth: 1)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium), s = "本地 \(ClockText.time(now, in: system))"
+        let w = DialPrint.advance(s, font), h = font.capHeight
+        func box(_ q: CGPoint) -> CGRect { CGRect(x: q.x - w / 2, y: q.y - h / 2, width: w, height: h) }
+        // Inside the track, clear of the longest ticks.
+        func inside(_ angle: Double, deeper: CGFloat = 0) -> CGPoint {
+            let reach = abs(CGFloat(cos(angle))) * w / 2 + abs(CGFloat(sin(angle))) * h / 2
+            return DialPrint.point(angle, DialPrint.inner - 22 - reach - deeper)
+        }
+        let figures = CGRect(x: 88, y: DialPrint.figureTop - 10, width: 124, height: DialPrint.lineBaseline + 8 - DialPrint.figureTop + 10)
+        let taken = Self.numerals(day: day, zone: zone).map { $0.frame.insetBy(dx: -4, dy: -4) } + [figures]
+        let handAngle = Self.angle(hand, in: day)
+        let handEnds = (DialPrint.point(handAngle + .pi, 13), DialPrint.point(handAngle, DialPrint.middle))
+        func isClear(_ q: CGPoint) -> Bool {
+            let r = box(q).insetBy(dx: -3, dy: -3)
+            if taken.contains(where: { $0.intersects(r) }) { return false }
+            return !(0...40).contains { i in
+                let t = CGFloat(i) / 40
+                return r.contains(CGPoint(x: handEnds.0.x + (handEnds.1.x - handEnds.0.x) * t,
+                                          y: handEnds.0.y + (handEnds.1.y - handEnds.0.y) * t))
+            }
+        }
+        let slides: [Double] = [0, 0.12, -0.12, 0.24, -0.24, 0.36, -0.36, 0.5, -0.5, 0.64, -0.64]
+        let spots = slides.flatMap { slide in [0, 12].map { inside(a + slide, deeper: $0) } }
+        var q: CGPoint
+        if let found = spots.first(where: isClear) {
+            q = found
         } else {
-            let ring = CGRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)
-            ctx.fill(Path(ellipseIn: ring.insetBy(dx: -2, dy: -2)), with: .color(Card.background))
-            ctx.stroke(Path(ellipseIn: ring), with: .color(color.opacity(0.9)), lineWidth: 1.2)
+            q = inside(a)
+            if box(q).intersects(figures) {
+                q.y = figures.minY - h / 2 - 2
+                q.x = q.x < DialPrint.center.x ? max(q.x, p.x + 10 + w / 2) : min(q.x, p.x - 10 - w / 2)
+            }
+        }
+        DialPrint.haloed(&c) { layer in
+            DialPrint.text(&layer, s, font, .white.withAlphaComponent(0.5), x: q.x - w / 2, baseline: q.y + h / 2)
         }
     }
 }
@@ -451,8 +385,8 @@ private struct ZoneRow: View {
             HStack(spacing: 8) {
                 ZStack {
                     if selected {
-                        Circle().fill(ClockSunContent.sunlight).frame(width: 7, height: 7)
-                            .shadow(color: ClockSunContent.sunlight, radius: 4)
+                        Circle().fill(ClockDialContent.sunlight).frame(width: 7, height: 7)
+                            .shadow(color: ClockDialContent.sunlight, radius: 4)
                     } else if let leading {
                         Image(systemName: leading).font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.4))

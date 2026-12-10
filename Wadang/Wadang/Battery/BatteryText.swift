@@ -15,12 +15,13 @@ nonisolated enum BatteryText {
         }
     }
 
-    /// "约 X 后充满" while charging, "约 X 后耗尽" while draining, otherwise `nil`.
+    /// "X 后充满" while charging, "X 后耗尽" while draining, otherwise `nil`. Short enough to sit
+    /// between the dial's two ends at six o'clock.
     static func time(_ status: BatteryStatus) -> String? {
         guard let minutes = status.minutesRemaining else { return nil }
         switch status.flow {
-        case .charging: return "约 \(duration(minutes))后充满"
-        case .pluggedDraining, .onBattery: return "约 \(duration(minutes))后耗尽"
+        case .charging: return "\(duration(minutes))后充满"
+        case .pluggedDraining, .onBattery: return "\(duration(minutes))后耗尽"
         case .pluggedIdle: return nil
         }
     }
@@ -29,7 +30,7 @@ nonisolated enum BatteryText {
         let m = max(1, minutes)
         if m < 60 { return "\(m) 分钟" }
         let h = m / 60, r = m % 60
-        return r == 0 ? "\(h) 小时" : "\(h) 小时 \(r) 分钟"
+        return r == 0 ? "\(h) 小时" : "\(h) 小时 \(r) 分"
     }
 
     static func accessibility(_ status: BatteryStatus) -> String {

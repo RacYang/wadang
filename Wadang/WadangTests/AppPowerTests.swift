@@ -106,7 +106,7 @@ struct UseRingTests {
     }
 
     @Test func topThreeAppsAndTheRestFillTheRingInProportion() {
-        let ring = UseRing(load: 14, apps: [(xcode, 4.6), (chrome, 2.1), (claude, 1.3), (figma, 0.6)])
+        let ring = UseRing(load: 14, apps: [(xcode, 4.6), (chrome, 2.1), (claude, 1.3), (figma, 0.6)], ticks: 60)
         #expect(ring.runs.map(\.group) == [xcode, chrome, claude, nil])
         #expect(ring.runs.map(\.count) == [19, 9, 5, 24])
         #expect(ring.runs.map(\.start) == [0, 20, 30, 36])
@@ -115,7 +115,7 @@ struct UseRingTests {
     }
 
     @Test func aSmallAppStillGetsOneTickAtTrueScale() {
-        let ring = UseRing(load: 40, apps: [(xcode, 31), (chrome, 1.5), (claude, 0.2)])
+        let ring = UseRing(load: 40, apps: [(xcode, 31), (chrome, 1.5), (claude, 0.2)], ticks: 60)
         #expect(ring.runs.map(\.group) == [xcode, chrome, claude, nil])
         #expect(ring.runs.map(\.count) == [44, 2, 1, 10])
         #expect(ring.runs.map(\.start) == [0, 45, 48, 50])
@@ -125,7 +125,7 @@ struct UseRingTests {
 
     /// Measured on a quiet Mac: 11W in all, the apps' CPU well under a watt.
     @Test func aQuietMacIsAFewAppTicksAndTheScreenAndSystem() {
-        let ring = UseRing(load: 11.07, apps: [(claude, 0.34), (.system, 0.2), (chrome, 0.07)])
+        let ring = UseRing(load: 11.07, apps: [(claude, 0.34), (.system, 0.2), (chrome, 0.07)], ticks: 60)
         #expect(ring.runs.map(\.group) == [claude, chrome, nil])
         #expect(ring.runs.map(\.count) == [2, 1, 55])
         #expect(abs(ring.runs[2].watts - 10.66) < 1e-9)
@@ -133,16 +133,16 @@ struct UseRingTests {
     }
 
     @Test func appsAboveTheTotalShareTheRingWithNoRest() {
-        let ring = UseRing(load: 5, apps: [(xcode, 4), (chrome, 2)])
+        let ring = UseRing(load: 5, apps: [(xcode, 4), (chrome, 2)], ticks: 60)
         #expect(ring.runs.map(\.group) == [xcode, chrome])
         #expect(ring.runs.map(\.count) == [39, 20])
         #expect(covered(ring) == 60)
     }
 
     @Test func nothingMeasuredYetIsAllRest() {
-        let ring = UseRing(load: 9, apps: [])
+        let ring = UseRing(load: 9, apps: [], ticks: 60)
         #expect(ring.runs == [UseRing.Run(group: nil, watts: 9, start: 0, count: 60)])
-        #expect(UseRing(load: 0, apps: []).runs.count == 1)
+        #expect(UseRing(load: 0, apps: [], ticks: 60).runs.count == 1)
     }
 }
 

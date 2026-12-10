@@ -15,11 +15,6 @@ struct ClockTextTests {
         #expect(ClockText.time(instant, in: zone("Asia/Kolkata")) == "03:35")
     }
 
-    @Test func dateFollowsTheZone() {
-        #expect(ClockText.date(instant, in: zone("America/Los_Angeles")) == "12月2日 周三")
-        #expect(ClockText.date(instant, in: zone("Asia/Tokyo")) == "12月3日 周四")
-    }
-
     @Test func daylightSavingShiftsTheTime() {
         // 2026-07-01 12:00 UTC: Los Angeles is on PDT (UTC−7).
         let summer = Date(timeIntervalSince1970: 1_782_907_200)

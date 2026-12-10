@@ -30,6 +30,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         updater.start()
     }
 
+    /// Opening the app again from Finder or Launchpad with none of its items on the menu bar (all
+    /// ⌘-dragged off) brings all three back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        AppMenu.showAllIfNoneShown()
+        return false
+    }
+
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
         true
     }

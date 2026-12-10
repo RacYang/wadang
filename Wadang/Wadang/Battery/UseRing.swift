@@ -28,7 +28,7 @@ nonisolated struct UseRing: Equatable, Sendable {
     /// as it happens while the Mac's total is averaged and refreshed less often, so they can add
     /// up to more than the total for a moment: then there is no screen and system run and the
     /// apps share the ring.
-    init(load: Double, apps: [(group: AppGroup, watts: Double)], ticks: Int = 60) {
+    init(load: Double, apps: [(group: AppGroup, watts: Double)], ticks: Int) {
         self.load = load
         // The system's own processes have no app to show: they stay in the screen and system.
         let shown = apps.filter { $0.group != .system && $0.watts > 0 }.prefix(Self.shownApps)

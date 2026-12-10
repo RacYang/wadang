@@ -16,9 +16,9 @@ final class ClockStatusItem {
         let panelState = panelState
         let visibility = CardVisibility()
         controller = StatusItemController(
-            autosaveName: "clock",
+            kind: .clock,
             content: NSHostingView(rootView: ClockPanel(model: model, state: panelState, visibility: visibility)),
-            menu: { AppMenu.make(settings: ("日期与时间设置…", "x-apple.systempreferences:com.apple.Date-Time-Settings.extension")) })
+            ownMenu: { [AppMenu.settings("日期与时间设置…", url: "x-apple.systempreferences:com.apple.Date-Time-Settings.extension")] })
         controller.onOpen = { [weak self] in
             self?.model.refresh()
             self?.model.prepareCatalog()
@@ -100,7 +100,7 @@ struct ClockPanel: View {
             if state.picking, let catalog {
                 picker(catalog)
             } else {
-                ClockSunContent(now: model.now, zone: model.zone, reveal: reveal, settle: settle) {
+                ClockDialContent(now: model.now, zone: model.zone, reveal: reveal, settle: settle) {
                     catalog = model.currentCatalog()
                     query = ""
                     state.picking = true

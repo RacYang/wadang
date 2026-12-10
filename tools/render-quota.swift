@@ -58,17 +58,21 @@ usedUp[.antigravity] = reading(.antigravity, own: nil, parts: [
     pool("Claude 与 GPT", win(h5, 1, resetIn: nil), win(week, 1, resetIn: nil)),
 ])
 
-let cases: [(String, [QuotaProvider: QuotaReading], QuotaProvider?)] = [
-    ("v5 稿的读数 · 打开时三家各一行", design, nil),
-    ("点开 Claude", design, .claude),
-    ("点开 Antigravity", design, .antigravity),
-    ("都比时间慢 · 白字写回满", calm, nil),
-    ("Claude 3 小时没更新 · 点开", stale, .claude),
-    ("Claude 5 小时窗口用完", empty, nil),
-    ("Gemini 每周用完 · 点开 Antigravity", usedUp, .antigravity),
-    ("子额度多 · 点开 Claude", crowded, .claude),
-    ("只装了 Codex · 3 小时没更新", [.codex: QuotaReading(quota: design[.codex]!.quota, readAt: evening.addingTimeInterval(-3 * 3600))], nil),
-    ("还没读到 · 或三家都没登录", [:], nil),
+let all = QuotaProvider.allCases
+let cases: [(String, [QuotaProvider: QuotaReading], [QuotaProvider], QuotaProvider?, Double)] = [
+    ("设计稿的读数 · 三家", design, all, nil, 0),
+    ("两家", design, [.claude, .codex], nil, 0),
+    ("一家 · Claude", design, [.claude], nil, 0),
+    ("点开 Claude", design, all, .claude, 1),
+    ("点开 Antigravity", design, all, .antigravity, 1),
+    ("换环中 · 0.5", design, all, .claude, 0.5),
+    ("都比时间慢", calm, all, nil, 0),
+    ("Claude 3 小时没更新", stale, all, nil, 0),
+    ("Claude 5 小时窗口用完", empty, all, nil, 0),
+    ("Gemini 每周用完", usedUp, all, nil, 0),
+    ("子额度多 · 点开 Claude", crowded, all, .claude, 1),
+    ("只登录了 Codex", [.codex: design[.codex]!], all, nil, 0),
+    ("还没读到 · 或三家都没登录", [:], all, nil, 0),
 ]
 
 /// The glyph beside a clock, on a dark and a light bar, at 3x.
@@ -79,7 +83,7 @@ func menuBar(_ glyph: QuotaGlyph, dark: Bool) -> NSImage {
         rect.fill()
         NSGraphicsContext.current!.cgContext.scaleBy(x: scale, y: scale)
         let ink: NSColor = dark ? .white : .black
-        let image = glyph.image(), size = glyph.size
+        let image = glyph.image(), size = QuotaGlyph.size
         let r = NSRect(x: 18, y: (bar.height - size.height) / 2, width: size.width, height: size.height)
         NSImage(size: size, flipped: false) { rr in
             image.draw(in: rr)
@@ -96,28 +100,34 @@ func menuBar(_ glyph: QuotaGlyph, dark: Bool) -> NSImage {
 
 MainActor.assumeIsolated {
     func label(_ s: String) -> some View { Text(s).font(.system(size: 11)).foregroundStyle(.white.opacity(0.35)) }
+    func card(_ readings: [QuotaProvider: QuotaReading], _ providers: [QuotaProvider], _ face: QuotaProvider?, _ turn: Double) -> some View {
+        QuotaDialContent(board: QuotaBoard(readings: readings, now: evening, providers: providers), now: evening, face: face, turn: turn)
+            .clipShape(RoundedRectangle(cornerRadius: Card.cornerRadius, style: .continuous))
+    }
     let cells = cases.map { item in
         AnyView(VStack(alignment: .leading, spacing: 8) {
             label(item.0)
-            QuotaCardContent(readings: item.1, now: evening, expanded: item.2)
-                .frame(width: Card.size.width, height: QuotaBoard(readings: item.1, now: evening, expanded: item.2).cardHeight)
-                .clipShape(RoundedRectangle(cornerRadius: Card.cornerRadius, style: .continuous))
+            card(item.1, item.2, item.3, item.4)
         }.padding(20))
     }
+    func glyph(_ readings: [QuotaProvider: QuotaReading], _ providers: [QuotaProvider] = all) -> QuotaGlyph {
+        QuotaGlyph(remaining: QuotaBoard(readings: readings, now: evening, providers: providers).glyph)
+    }
     let glyphs: [(String, QuotaGlyph)] = [
-        ("v5 稿", QuotaGlyph(remaining: QuotaBoard(readings: design, now: evening).glyph)),
-        ("Claude 用完", QuotaGlyph(remaining: QuotaBoard(readings: empty, now: evening).glyph)),
-        ("Gemini 用完", QuotaGlyph(remaining: QuotaBoard(readings: usedUp, now: evening).glyph)),
-        ("只有 Codex", QuotaGlyph(remaining: QuotaBoard(readings: [.codex: design[.codex]!], now: evening).glyph)),
-        ("都没登录", QuotaGlyph(remaining: QuotaBoard(readings: [:], now: evening).glyph)),
+        ("三家", glyph(design)),
+        ("两家", glyph(design, [.claude, .codex])),
+        ("一家", glyph(design, [.antigravity])),
+        ("Claude 用完", glyph(empty)),
+        ("只登录 Codex", glyph([.codex: design[.codex]!])),
+        ("都没登录", glyph([:])),
     ]
     let grid = VStack(alignment: .leading, spacing: 0) {
         HStack(alignment: .top, spacing: 24) {
             ForEach(glyphs.indices, id: \.self) { i in
                 VStack(alignment: .leading, spacing: 8) {
                     label("菜单栏 · \(glyphs[i].0)")
-                    Image(nsImage: menuBar(glyphs[i].1, dark: true)).resizable().frame(width: 220, height: 48)
-                    Image(nsImage: menuBar(glyphs[i].1, dark: false)).resizable().frame(width: 220, height: 48)
+                    Image(nsImage: menuBar(glyphs[i].1, dark: true)).resizable().frame(width: 165, height: 36)
+                    Image(nsImage: menuBar(glyphs[i].1, dark: false)).resizable().frame(width: 165, height: 36)
                 }
             }
         }
@@ -135,11 +145,9 @@ MainActor.assumeIsolated {
         .write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
     print(CommandLine.arguments[1])
 
-    // The design's card alone at 3x, Antigravity opened, for the README. Written only when a second path is given.
+    // The design's card alone at 3x, for the README. Written only when a second path is given.
     guard CommandLine.arguments.count > 2 else { return }
-    let single = ImageRenderer(content: QuotaCardContent(readings: design, now: evening, expanded: .antigravity)
-        .frame(width: Card.size.width, height: QuotaBoard(readings: design, now: evening, expanded: .antigravity).cardHeight)
-        .clipShape(RoundedRectangle(cornerRadius: Card.cornerRadius, style: .continuous)))
+    let single = ImageRenderer(content: card(design, all, nil, 0))
     single.scale = 3
     try! NSBitmapImageRep(cgImage: single.cgImage!).representation(using: .png, properties: [:])!
         .write(to: URL(fileURLWithPath: CommandLine.arguments[2]))

@@ -44,11 +44,10 @@ nonisolated enum QuotaText {
         return "\(m / 1440) 天前更新"
     }
 
-    static func accessibility(_ lines: [QuotaBoard.Line], now: Date) -> String {
-        let spoken = lines.compactMap { line -> String? in
-            guard let window = line.window else { return nil }
-            let name = line.tag.map { "\(line.name) \($0)" } ?? line.name
-            return "\(name) 剩 \(percent(window.remaining))%，\(line.note)"
+    static func accessibility(_ segments: [QuotaBoard.Segment]) -> String {
+        let spoken = segments.compactMap { segment -> String? in
+            guard let window = segment.window else { return nil }
+            return "\(segment.name) 剩 \(percent(window.remaining))%，\(segment.note)"
         }
         return spoken.isEmpty ? "AI 额度" : "AI 额度：" + spoken.joined(separator: "；")
     }

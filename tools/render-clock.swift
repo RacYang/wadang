@@ -19,24 +19,24 @@ func field(_ text: String) -> some View {
 }
 
 let cases: [(String, AnyView)] = [
-    ("上海 16:33 · 本地 00:33", AnyView(ClockSunContent(now: Date(timeIntervalSince1970: 1_796_373_180), zone: .fixed(zone("Asia/Shanghai")), system: la))),
-    ("跟随系统 · 06:50 黎明", AnyView(ClockSunContent(now: afternoon.addingTimeInterval(-26100), zone: .system, system: la))),
-    ("跟随系统 · 14:05", AnyView(ClockSunContent(now: afternoon, zone: .system, system: la))),
-    ("上海 17:26 · 月亮", AnyView(ClockSunContent(now: Date(timeIntervalSince1970: 1_796_289_960), zone: .fixed(zone("Asia/Shanghai")), system: la))),
-    ("洛杉矶 12-23 22:00 · 近满月", AnyView(ClockSunContent(now: Date(timeIntervalSince1970: 1_798_092_000), zone: .system, system: la))),
-    ("开卡重演 · 走到 40%", AnyView(ClockSunContent(now: afternoon, zone: .system, system: la, reveal: 0.4, settle: 0))),
-    ("开卡重演 · 东京走到 75%", AnyView(ClockSunContent(now: afternoon, zone: .fixed(zone("Asia/Tokyo")), system: la, reveal: 0.75, settle: 0))),
-    ("跟随系统 · 17:05 黄昏", AnyView(ClockSunContent(now: afternoon.addingTimeInterval(10800), zone: .system, system: la))),
-    ("跟随系统 · 23:40 深夜", AnyView(ClockSunContent(now: lateNight, zone: .system, system: la))),
-    ("东京（空心圈＝本地）", AnyView(ClockSunContent(now: afternoon, zone: .fixed(zone("Asia/Tokyo")), system: la))),
-    ("伦敦", AnyView(ClockSunContent(now: afternoon, zone: .fixed(zone("Europe/London")), system: la))),
-    ("凤凰城（本地与太阳同高）", AnyView(ClockSunContent(now: afternoon, zone: .fixed(zone("America/Phoenix")), system: la))),
-    ("丹佛（本地贴近太阳）", AnyView(ClockSunContent(now: afternoon, zone: .fixed(zone("America/Denver")), system: la))),
-    ("上海 00:35（一天刚开始）", AnyView(ClockSunContent(now: afternoon.addingTimeInterval(-19800), zone: .fixed(zone("Asia/Shanghai")), system: la))),
-    ("上海 21:42（冬天低日）", AnyView(ClockSunContent(now: Date(timeIntervalSince1970: 1_796_305_320), zone: .fixed(zone("Asia/Shanghai")), system: la))),
-    ("新加坡 15:00（赤道）", AnyView(ClockSunContent(now: Date(timeIntervalSince1970: 1_796_281_200), zone: .fixed(zone("Asia/Singapore")), system: la))),
-    ("奥斯陆 12:00（极低日）", AnyView(ClockSunContent(now: Date(timeIntervalSince1970: 1_796_295_600), zone: .fixed(zone("Europe/Oslo")), system: la))),
-    ("东京 6-21 12:00（夏至）", AnyView(ClockSunContent(now: Date(timeIntervalSince1970: 1_782_010_800), zone: .fixed(zone("Asia/Tokyo")), system: la))),
+    ("上海 16:33 · 本地 00:33", AnyView(ClockDialContent(now: Date(timeIntervalSince1970: 1_796_373_180), zone: .fixed(zone("Asia/Shanghai")), system: la))),
+    ("跟随系统 · 06:50 黎明", AnyView(ClockDialContent(now: afternoon.addingTimeInterval(-26100), zone: .system, system: la))),
+    ("跟随系统 · 14:05", AnyView(ClockDialContent(now: afternoon, zone: .system, system: la))),
+    ("上海 17:26 · 月亮", AnyView(ClockDialContent(now: Date(timeIntervalSince1970: 1_796_289_960), zone: .fixed(zone("Asia/Shanghai")), system: la))),
+    ("洛杉矶 12-23 22:00 · 近满月", AnyView(ClockDialContent(now: Date(timeIntervalSince1970: 1_798_092_000), zone: .system, system: la))),
+    ("开卡重演 · 走到 40%", AnyView(ClockDialContent(now: afternoon, zone: .system, system: la, reveal: 0.4, settle: 0))),
+    ("开卡重演 · 东京走到 75%", AnyView(ClockDialContent(now: afternoon, zone: .fixed(zone("Asia/Tokyo")), system: la, reveal: 0.75, settle: 0))),
+    ("跟随系统 · 17:05 黄昏", AnyView(ClockDialContent(now: afternoon.addingTimeInterval(10800), zone: .system, system: la))),
+    ("跟随系统 · 23:40 深夜", AnyView(ClockDialContent(now: lateNight, zone: .system, system: la))),
+    ("东京（空心圈＝本地）", AnyView(ClockDialContent(now: afternoon, zone: .fixed(zone("Asia/Tokyo")), system: la))),
+    ("伦敦", AnyView(ClockDialContent(now: afternoon, zone: .fixed(zone("Europe/London")), system: la))),
+    ("凤凰城（本地与太阳同高）", AnyView(ClockDialContent(now: afternoon, zone: .fixed(zone("America/Phoenix")), system: la))),
+    ("丹佛（本地贴近太阳）", AnyView(ClockDialContent(now: afternoon, zone: .fixed(zone("America/Denver")), system: la))),
+    ("上海 00:35（一天刚开始）", AnyView(ClockDialContent(now: afternoon.addingTimeInterval(-19800), zone: .fixed(zone("Asia/Shanghai")), system: la))),
+    ("上海 21:42（冬天低日）", AnyView(ClockDialContent(now: Date(timeIntervalSince1970: 1_796_305_320), zone: .fixed(zone("Asia/Shanghai")), system: la))),
+    ("新加坡 15:00（赤道）", AnyView(ClockDialContent(now: Date(timeIntervalSince1970: 1_796_281_200), zone: .fixed(zone("Asia/Singapore")), system: la))),
+    ("奥斯陆 12:00（极低日）", AnyView(ClockDialContent(now: Date(timeIntervalSince1970: 1_796_295_600), zone: .fixed(zone("Europe/Oslo")), system: la))),
+    ("东京 6-21 12:00（夏至）", AnyView(ClockDialContent(now: Date(timeIntervalSince1970: 1_782_010_800), zone: .fixed(zone("Asia/Tokyo")), system: la))),
     ("选时区", AnyView(ClockPickerContent(now: afternoon, zone: .system, system: la,
                                          results: Array(catalog.search("").drop { $0.zone.secondsFromGMT(for: afternoon) < -8 * 3600 }.prefix(8)),
                                          showsFollowSystem: true, field: field(""), scrolls: false))),
@@ -130,7 +130,7 @@ MainActor.assumeIsolated {
                 HStack(spacing: 8) {
                     ForEach(steps.indices, id: \.self) { i in
                         let t = steps[i].reveal, eased = (1 - cos(.pi * t)) / 2
-                        ClockSunContent(now: rows[r].1, zone: rows[r].2, system: la, reveal: eased, settle: steps[i].settle)
+                        ClockDialContent(now: rows[r].1, zone: rows[r].2, system: la, reveal: eased, settle: steps[i].settle)
                             .clipShape(RoundedRectangle(cornerRadius: Card.cornerRadius, style: .continuous))
                     }
                 }

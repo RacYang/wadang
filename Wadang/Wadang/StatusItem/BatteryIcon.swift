@@ -1,29 +1,36 @@
 import AppKit
 
-/// Geometry of the menu bar battery glyph, in points, top-left origin.
+/// The menu bar battery glyph: a capsule with no outline, in the same light and dark as the quota
+/// ring. Points, top-left origin.
 nonisolated struct BatteryIcon: Equatable, Sendable {
     enum Mark: Equatable, Sendable { case none, arrowIn, arrowOut, plug }
 
-    /// Tight around the drawing (body stroke from x 0.1, nub to x 28.6) so the menu bar centres the
-    /// whole battery in its highlight; spare width on one side shows up as an off-centre icon.
-    static let size = NSSize(width: 28.7, height: 14)
-    static let innerRect = CGRect(x: 2.2, y: 2.2, width: 21, height: 9.6)
+    /// Tight round the body and the terminal, so the menu bar centres the whole battery in its
+    /// highlight; spare width on one side shows up as an off-centre icon.
+    static let size = NSSize(width: 26.2, height: 14)
+    /// The capsule; the charge fills it from the left.
+    static let body = CGRect(x: 0, y: 1.5, width: 23, height: 11)
+    static let bodyRadius: CGFloat = 3.6
+    static let terminal = CGRect(x: 24.3, y: 4.8, width: 1.9, height: 4.4)
     /// Minimum visible forecast segment so any real flow shows up.
     static let minimumSegment: CGFloat = 1.5
     /// Forecast lengths are rounded to this step so tiny power changes do not redraw the icon.
     static let step: CGFloat = 0.5
+    static let empty: CGFloat = 0.26
 
     /// Solid fill width.
     var solidWidth: CGFloat
     /// Translucent segment after the solid fill (charging), width.
     var gainWidth: CGFloat
-    /// Outlined segment at the end of the charge (draining), width.
+    /// Translucent segment at the end of the charge, cut off from it (draining), width.
     var lossWidth: CGFloat
     var mark: Mark
     var lowPowerMode: Bool
+    /// The terminal lights up once the battery is full.
+    var full: Bool
 
     init(status: BatteryStatus) {
-        let inner = Self.innerRect.width
+        let inner = Self.body.width
         let level = CGFloat(status.level)
         let delta = CGFloat(status.forecast) * inner
         let levelWidth = Self.quantize(level * inner)
@@ -50,6 +57,7 @@ nonisolated struct BatteryIcon: Equatable, Sendable {
         case .onBattery: mark = .none
         }
         lowPowerMode = status.lowPowerMode
+        full = status.percent >= 100
     }
 
     private static func quantize(_ value: CGFloat) -> CGFloat {
@@ -71,47 +79,30 @@ nonisolated struct BatteryIcon: Equatable, Sendable {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let ink: NSColor = lowPowerMode ? .labelColor : .black
         let fill: NSColor = lowPowerMode ? .systemYellow : .black
-        let inner = Self.innerRect
+        let body = Self.body
 
-        func rounded(_ rect: CGRect, _ radius: CGFloat) -> NSBezierPath {
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        // The terminal, lit once full.
+        ink.withAlphaComponent(full ? 1 : Self.empty).setFill()
+        NSBezierPath(roundedRect: Self.terminal, xRadius: 0.95, yRadius: 0.95).fill()
+
+        // Everything inside the capsule's shape: the empty part, the forecast, the charge.
+        ctx.saveGState()
+        NSBezierPath(roundedRect: body, xRadius: Self.bodyRadius, yRadius: Self.bodyRadius).addClip()
+        func band(_ from: CGFloat, _ width: CGFloat, _ color: NSColor) {
+            guard width > 0 else { return }
+            color.setFill()
+            NSRect(x: body.minX + from, y: body.minY, width: width, height: body.height).fill()
         }
-
-        // Body outline and terminal.
-        ink.withAlphaComponent(0.5).setStroke()
-        let body = rounded(CGRect(x: 0.7, y: 0.7, width: 24, height: 12.6), 3.6)
-        body.lineWidth = 1.2
-        body.stroke()
-        ink.withAlphaComponent(0.5).setFill()
-        rounded(CGRect(x: 26.4, y: 4.6, width: 2.2, height: 4.8), 1).fill()
-
-        // Empty track.
-        ink.withAlphaComponent(0.22).setFill()
-        rounded(inner, 2.2).fill()
-
-        // Gain segment then solid fill on top.
-        if gainWidth > 0 {
-            fill.withAlphaComponent(0.55).setFill()
-            rounded(CGRect(x: inner.minX, y: inner.minY, width: solidWidth + gainWidth, height: inner.height), 2.2).fill()
+        let charge = solidWidth + gainWidth + lossWidth
+        band(charge, body.width - charge, ink.withAlphaComponent(Self.empty))
+        band(solidWidth, gainWidth + lossWidth, fill.withAlphaComponent(0.55))
+        band(0, solidWidth, fill)
+        // The part of the charge about to go is cut off from the rest by a thin gap, so it does not
+        // read as a gain.
+        if lossWidth > 0, solidWidth > 0 {
+            knockOut(ctx) { NSRect(x: body.minX + solidWidth, y: body.minY, width: 0.8, height: body.height).fill() }
         }
-        if solidWidth > 0 {
-            fill.setFill()
-            rounded(CGRect(x: inner.minX, y: inner.minY, width: max(solidWidth, Self.minimumSegment), height: inner.height), 2.2).fill()
-        }
-
-        // Loss segment: the part of the charge about to go, dimmed and split off from the solid
-        // fill by a thin cut so it does not read as a gain.
-        if lossWidth > 0 {
-            fill.withAlphaComponent(0.55).setFill()
-            rounded(CGRect(x: inner.minX, y: inner.minY, width: solidWidth + lossWidth, height: inner.height), 2.2).fill()
-            if solidWidth > 0 {
-                fill.setFill()
-                rounded(CGRect(x: inner.minX, y: inner.minY, width: max(solidWidth, Self.minimumSegment), height: inner.height), 2.2).fill()
-                knockOut(ctx) {
-                    NSRect(x: inner.minX + solidWidth, y: inner.minY, width: 0.8, height: inner.height).fill()
-                }
-            }
-        }
+        ctx.restoreGState()
 
         // Center mark with a knocked-out halo so it reads on top of the fill.
         switch mark {
@@ -133,14 +124,14 @@ nonisolated struct BatteryIcon: Equatable, Sendable {
             path.lineWidth = 1.5
             path.stroke()
         case .plug:
-            drawSymbol("powerplug.portrait.fill", center: CGPoint(x: inner.midX, y: inner.midY), height: 9.4, ink: ink, ctx: ctx)
+            drawSymbol("powerplug.portrait.fill", center: CGPoint(x: body.midX, y: body.midY), height: 9.4, ink: ink, ctx: ctx)
         }
     }
 
-    /// Chevron stroke points, symmetric about the centre of the inner track so the arrow sits in the
+    /// Chevron stroke points, symmetric about the centre of the body so the arrow sits in the
     /// middle of the battery for both directions (a hand-tuned offset once pushed it off-centre).
     static func chevron(_ mark: Mark) -> [CGPoint] {
-        let c = CGPoint(x: innerRect.midX, y: innerRect.midY)
+        let c = CGPoint(x: body.midX, y: body.midY)
         let halfWidth: CGFloat = 1.45, halfHeight: CGFloat = 3.1
         let tip: CGFloat = mark == .arrowOut ? -halfWidth : halfWidth
         return [CGPoint(x: c.x - tip, y: c.y - halfHeight),
