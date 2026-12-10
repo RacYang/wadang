@@ -1,0 +1,13 @@
+# 高风险路径：改到这里的代码在合入前做一次代码审查。每行一个路径，相对仓库根；目录以 / 结尾，可用 * 与 **。
+[review]
+# 保存与迁移：沙盒容器设置搬到普通域
+Wadang/Wadang/SandboxMigration.swift
+# 对外合同：GitHub 发布页接口与 v<版本> 标签、打开下载链接
+Wadang/Wadang/Update/
+# 身份：Developer ID 签名、公证与导出
+scripts/release.sh
+scripts/ExportOptions.plist
+[security]
+# 密钥与凭据：读 Claude Code 钥匙串令牌并带着它请求 Anthropic 用量接口
+Wadang/Wadang/Quota/ClaudeKeychain.swift
+Wadang/Wadang/Quota/QuotaSources.swift
