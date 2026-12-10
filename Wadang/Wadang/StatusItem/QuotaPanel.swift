@@ -71,6 +71,14 @@ struct QuotaCardContent: View {
         .environment(\.colorScheme, .dark)
         .accessibilityElement()
         .accessibilityLabel(QuotaText.accessibility(board.lines, now: now))
+        .accessibilityActions {
+            // What a click on a row does, for VoiceOver: the label then reads the opened parts.
+            ForEach(QuotaProvider.allCases.filter { board.expandable.contains($0) }, id: \.self) { provider in
+                Button(board.expanded == provider ? "收起 \(provider.name)" : "展开 \(provider.name)") {
+                    onToggle?(provider)
+                }
+            }
+        }
     }
 
     // MARK: the rows
