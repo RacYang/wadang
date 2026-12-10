@@ -2,6 +2,7 @@ import Foundation
 
 /// Claude Code's sign-in as it keeps it in the login keychain. Only the access token is read; the
 /// refresh token is never touched, so Claude Code stays the only one that renews the sign-in.
+/// When the token has run out, Claude Code is asked to renew it (see `ClaudeSource`).
 nonisolated struct ClaudeCredentials: Sendable {
     let accessToken: String
     let expiresAt: Date?

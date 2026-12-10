@@ -75,7 +75,7 @@ final class QuotaMonitor {
     private func fetch(_ provider: QuotaProvider) async -> QuotaOutcome {
         let path = ProcessInfo.processInfo.environment["PATH"]
         switch provider {
-        case .claude: return await claude.fetch(now: .now)
+        case .claude: return await claude.fetch(home: home, path: path, now: .now)
         case .codex: return await CodexSource.fetch(home: home, path: path, appVersion: appVersion)
         case .antigravity: return await antigravity.fetch(home: home, path: path)
         }

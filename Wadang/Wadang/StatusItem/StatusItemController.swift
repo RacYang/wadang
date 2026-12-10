@@ -13,6 +13,8 @@ final class StatusItemController: NSObject {
     var onClose: () -> Void = {}
     /// Escape inside the card; return `true` when the content handled it (the card stays open).
     var onEscape: () -> Bool = { false }
+    /// How tall the card is now; a card that follows its content says so and calls `refit`.
+    var cardHeight: () -> CGFloat = { Card.size.height }
 
     private let panel: CardPanel
     private let menu: () -> NSMenu
@@ -82,10 +84,15 @@ final class StatusItemController: NSObject {
         onClose()
     }
 
+    /// Resizes an open card to `cardHeight`, its top edge staying where it is.
+    func refit() {
+        if panel.isVisible { place() }
+    }
+
     /// Top edge 6pt under the menu bar item, horizontally centred on it, kept on screen.
     private func place() {
         guard let buttonWindow = item.button?.window, let screen = buttonWindow.screen ?? NSScreen.main else { return }
-        let size = Card.size
+        let size = CGSize(width: Card.size.width, height: cardHeight())
         let anchor = buttonWindow.frame
         let visible = screen.visibleFrame
         var x = anchor.midX - size.width / 2

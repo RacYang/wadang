@@ -14,12 +14,13 @@ nonisolated enum Command {
     ///   and the tool is stopped as soon as `until` accepts the output so far: for servers that
     ///   answer and keep running. Without `until`, standard input is closed after `input` and the
     ///   tool must exit with status 0.
+    /// - `directory` is where it runs; by default wherever this app does.
     static func run(_ executable: URL, _ arguments: [String], environment: [String: String],
-                    input: Data? = nil, timeout: TimeInterval,
+                    directory: URL? = nil, input: Data? = nil, timeout: TimeInterval,
                     until: (@Sendable (Data) -> Bool)? = nil) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
-            Run(executable: executable, arguments: arguments, environment: environment, input: input,
-                timeout: timeout, until: until, continuation: continuation).start()
+            Run(executable: executable, arguments: arguments, environment: environment, directory: directory,
+                input: input, timeout: timeout, until: until, continuation: continuation).start()
         }
     }
 
@@ -50,12 +51,13 @@ nonisolated enum Command {
         private var reachedEnd = false
         private var exited = false
 
-        init(executable: URL, arguments: [String], environment: [String: String], input: Data?,
-             timeout: TimeInterval, until: (@Sendable (Data) -> Bool)?,
+        init(executable: URL, arguments: [String], environment: [String: String], directory: URL?,
+             input: Data?, timeout: TimeInterval, until: (@Sendable (Data) -> Bool)?,
              continuation: CheckedContinuation<Data, Error>) {
             process.executableURL = executable
             process.arguments = arguments
             process.environment = environment
+            if let directory { process.currentDirectoryURL = directory }
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
             inputPipe = input == nil ? nil : Pipe()

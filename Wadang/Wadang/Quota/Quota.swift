@@ -55,16 +55,6 @@ nonisolated struct QuotaWindow: Equatable, Sendable {
     static func needsWatching(at now: Date) -> (QuotaWindow, QuotaWindow) -> Bool {
         { ($0.standing(at: now) ?? .infinity) < ($1.standing(at: now) ?? .infinity) }
     }
-
-    /// Seconds until it runs dry at the average rate since the window began, when that comes
-    /// before the reset (that is, exactly when it is behind its pace).
-    func runsOut(at now: Date) -> TimeInterval? {
-        guard let resetsAt, !isEmpty else { return nil }
-        let left = resetsAt.timeIntervalSince(now), elapsed = length - left, used = 1 - remaining
-        guard left > 0, elapsed > 0, used > 0.001 else { return nil }
-        let dry = remaining / (used / elapsed)
-        return dry < left ? dry : nil
-    }
 }
 
 /// A quota of its own with its windows (say, every 5 hours and every week).
@@ -102,8 +92,18 @@ nonisolated struct ProviderQuota: Equatable, Sendable {
 
     var isEmpty: Bool { own == nil && parts.isEmpty }
 
-    /// The shown window that most needs watching among the provider's pools, for the menu bar.
+    /// The shown window that most needs watching among the provider's pools, for the menu bar and
+    /// the provider's line while its parts are not shown.
     func tightest(at now: Date) -> QuotaWindow? {
-        ([own].compactMap { $0 } + parts).compactMap { $0.shown(at: now) }.min(by: QuotaWindow.needsWatching(at: now))
+        tightestWithPart(at: now)?.window
+    }
+
+    /// The same, with the part's name when it is one of the parts (nil for the provider's own).
+    /// On a tie the provider's own comes first.
+    func tightestWithPart(at now: Date) -> (part: String?, window: QuotaWindow)? {
+        let own = own.flatMap { $0.shown(at: now) }.map { (part: String?.none, window: $0) }
+        let parts = parts.compactMap { pool in pool.shown(at: now).map { (part: String?.some(pool.name), window: $0) } }
+        let order = QuotaWindow.needsWatching(at: now)
+        return ([own].compactMap { $0 } + parts).min { order($0.window, $1.window) }
     }
 }

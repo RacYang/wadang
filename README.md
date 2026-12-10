@@ -11,7 +11,7 @@ A row of small, carefully drawn widgets for the macOS menu bar.
 <p align="center">
   <img src="docs/images/battery.png" width="300" alt="Battery card: charge dial with supply and use watts">
   <img src="docs/images/clock.png" width="300" alt="Clock card: the sun's path across the selected city's day">
-  <img src="docs/images/quota.png" width="300" alt="AI quota card: the quota closest to running out, then a line of dots for each quota">
+  <img src="docs/images/quota.png" width="300" alt="AI quota card: a row per service, what is left as a big figure, one opened to its sub-quotas">
 </p>
 
 ## Widgets
@@ -20,7 +20,7 @@ A row of small, carefully drawn widgets for the macOS menu bar.
 
 **Clock** adds a clock for any time zone. Click it to see that city's day: the real path of the sun from midnight to midnight, the moon in its actual phase, and where your local time falls on the same day.
 
-**AI quota** shows what is left of your Claude Code, Codex and Antigravity plans, for whichever of them are installed and signed in on this Mac. In the menu bar it is a small matrix of dots, one row per service, lit for what is left. Click it for the quota closest to running out in large type, with when it would run out at your current pace, then a line of dots for every quota and sub-quota. The small mark under a line is where you would be if you spread the quota evenly until it refills; when you are using it faster than that, the line turns amber.
+**AI quota** shows what is left of your Claude Code, Codex and Antigravity plans, for whichever of them are installed and signed in on this Mac. In the menu bar it is a small bar per service, filled for what is left of its tightest quota. Click it for a row per service with that same quota: what is left as a big figure, a line of dots and when it refills; click a service to open its sub-quotas under it. The small mark under the dots is where you would be if you spread the quota evenly until it refills; when you are using it faster than that, the row turns amber.
 
 More widgets will follow.
 
@@ -34,7 +34,7 @@ To replace the system battery icon, turn it off in System Settings › Control C
 
 ## Privacy
 
-Wadang runs on your Mac and collects nothing. It goes online for two things. The update check: once a day, and when you choose "检查更新…", it asks the GitHub API for the latest release of this repository, with no account, identifier or usage data; the request carries only the app version and the usual browser-style headers. The AI quota: every five minutes, and when you open its card, it asks each service you are signed in to how much of your plan is left. For Codex and Antigravity it runs their own command-line tools (`codex app-server`, `agy usage`), which ask with their own sign-in. For Claude it reads Claude Code's sign-in token from your keychain and sends it only to Anthropic's usage endpoint (`api.anthropic.com/api/oauth/usage`); the token stays in memory and is never refreshed, stored or logged. It reads battery data from the system (IORegistry `AppleSmartBattery`) and, while the battery card is open, how much CPU energy each of your own processes has used (`proc_pid_rusage`), to show which apps the power goes to; these figures, like the quota figures, stay on your Mac and are not stored. It stores only your chosen time zone, menu bar positions and the last update check. It does not run in the App Sandbox, because the sandbox does not let an app read other processes' energy use.
+Wadang runs on your Mac and collects nothing. It goes online for two things. The update check: once a day, and when you choose "检查更新…", it asks the GitHub API for the latest release of this repository, with no account, identifier or usage data; the request carries only the app version and the usual browser-style headers. The AI quota: every five minutes, and when you open its card, it asks each service you are signed in to how much of your plan is left. For Codex and Antigravity it runs their own command-line tools (`codex app-server`, `agy usage`), which ask with their own sign-in. For Claude it reads Claude Code's sign-in token from your keychain and sends it only to Anthropic's usage endpoint (`api.anthropic.com/api/oauth/usage`); the token stays in memory and is never refreshed, stored or logged by Wadang. When the token has expired, Wadang runs `claude mcp list`, at most once an hour, so that Claude Code renews its own sign-in; that command uses no prompt and no quota, and also checks the MCP servers you have set up in Claude Code. It reads battery data from the system (IORegistry `AppleSmartBattery`) and, while the battery card is open, how much CPU energy each of your own processes has used (`proc_pid_rusage`), to show which apps the power goes to; these figures, like the quota figures, stay on your Mac and are not stored. It stores only your chosen time zone, menu bar positions and the last update check. It does not run in the App Sandbox, because the sandbox does not let an app read other processes' energy use.
 
 ## Build from source
 

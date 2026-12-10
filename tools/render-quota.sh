@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Renders the AI quota card states and the menu bar glyph to build/render/quota.png, and the
-# design's card alone at 3x to build/render/quota-card@3x.png, for visual checks.
+# design's card alone at 3x to build/render/quota-card@3x.png (docs/images/quota.png is it at 2x).
 set -e
 cd "${0:A:h}/.."
 S=Wadang/Wadang

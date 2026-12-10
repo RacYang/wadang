@@ -82,11 +82,13 @@ nonisolated enum CodexSource {
 }
 
 /// Claude: Claude Code's access token from the keychain and the usage endpoint behind claude.ai's
-/// usage page. Read-only: the token is never refreshed, written or logged. A refused token is not
-/// sent again; Claude Code puts a new one in the keychain the next time it runs. Rate limiting is
-/// respected with a growing pause. A keychain that will not hand the item over (one that asks
-/// first, or says no) is not asked again until the app restarts, so no prompt comes back every few
-/// minutes.
+/// usage page. The token is only read here: never refreshed, written or logged. Claude Code renews
+/// it only while it runs from the command line (Claude Code in the Claude app signs in its own
+/// way), so when the token has run out or been refused, Claude Code is asked to renew its own
+/// sign-in by running `claude mcp list` (see `ClaudeRenewal`), and the keychain is read again.
+/// Rate limiting is respected with a growing pause. A keychain that will not hand the item over
+/// (one that asks first, or says no) is not asked again until the app restarts, so no prompt comes
+/// back every few minutes.
 actor ClaudeSource {
     static let endpoint = URL(string: "https://api.anthropic.com/api/oauth/usage")!
     private static let firstPause: TimeInterval = 5 * 60
@@ -98,6 +100,7 @@ actor ClaudeSource {
     private var notBefore: Date?
     private var pause = ClaudeSource.firstPause
     private var keychainRefused = false
+    private var renewal = ClaudeRenewal()
 
     init(appVersion: String) {
         let configuration = URLSessionConfiguration.ephemeral
@@ -107,20 +110,27 @@ actor ClaudeSource {
         userAgent = "Wadang/\(appVersion)"
     }
 
-    func fetch(now: Date) async -> QuotaOutcome {
+    func fetch(home: String, path: String?, now: Date) async -> QuotaOutcome {
         if let notBefore, now < notBefore { return .failed }
         guard !keychainRefused else { return .failed }
-        let credentials: ClaudeCredentials
-        switch await ClaudeKeychain.read() {
+        var credentials: ClaudeCredentials
+        switch await readKeychain() {
         case .found(let found): credentials = found
         case .missing: return .unavailable
-        case .refused:
-            keychainRefused = true
-            return .failed
-        case .unreadable: return .failed
+        case .stop: return .failed
+        }
+        if isSpent(credentials, at: now) {
+            guard renewal.isDue(at: now),
+                  let claude = ToolLocator.locate("claude", home: home, path: path) else { return .failed }
+            await Self.askToRenew(claude, home: home)
+            guard case .found(let renewed) = await readKeychain(), !isSpent(renewed, at: .now) else {
+                renewal.tried(at: now, renewed: false)
+                return .failed
+            }
+            renewal.tried(at: now, renewed: true)
+            credentials = renewed
         }
         let tokenKey = credentials.accessToken.hashValue
-        guard !credentials.isExpired(at: now), tokenKey != refusedToken else { return .failed }
 
         var request = URLRequest(url: Self.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue("Bearer \(credentials.accessToken)", forHTTPHeaderField: "Authorization")
@@ -144,5 +154,54 @@ actor ClaudeSource {
         default:
             return .failed
         }
+    }
+
+    private enum Keychain { case found(ClaudeCredentials), missing, stop }
+
+    private func readKeychain() async -> Keychain {
+        switch await ClaudeKeychain.read() {
+        case .found(let found): return .found(found)
+        case .missing: return .missing
+        case .refused:
+            keychainRefused = true
+            return .stop
+        case .unreadable: return .stop
+        }
+    }
+
+    /// Run out, or already refused by the endpoint: sending it again would only be refused.
+    private func isSpent(_ credentials: ClaudeCredentials, at now: Date) -> Bool {
+        credentials.isExpired(at: now) || credentials.accessToken.hashValue == refusedToken
+    }
+
+    /// Listing the MCP servers includes the claude.ai connectors, which needs a live sign-in, so
+    /// Claude Code renews its own when it has run out, the way it does before any request. No
+    /// prompt is run and no quota is spent; it takes about 15 s, as it also checks the user's MCP
+    /// servers. What it prints is not read.
+    private nonisolated static func askToRenew(_ claude: URL, home: String) async {
+        let env = Command.environment(for: claude, home: home, adding: ["DISABLE_AUTOUPDATER": "1"])
+        _ = try? await Command.run(claude, ["mcp", "list"], environment: env,
+                                   directory: URL(fileURLWithPath: home), timeout: 90)
+    }
+}
+
+/// When Claude Code may be asked to renew its sign-in: at most once an hour, and after an attempt
+/// that brought no fresh token (Claude Code signed out, or its sign-in ended), half as often each
+/// time, down to once every 8 hours.
+nonisolated struct ClaudeRenewal: Sendable {
+    static let firstGap: TimeInterval = 60 * 60
+    static let longestGap: TimeInterval = 8 * 60 * 60
+
+    private(set) var notBefore: Date?
+    private var gap = ClaudeRenewal.firstGap
+
+    func isDue(at now: Date) -> Bool {
+        notBefore.map { now >= $0 } ?? true
+    }
+
+    mutating func tried(at now: Date, renewed: Bool) {
+        if renewed { gap = Self.firstGap }
+        notBefore = now.addingTimeInterval(gap)
+        if !renewed { gap = min(Self.longestGap, gap * 2) }
     }
 }

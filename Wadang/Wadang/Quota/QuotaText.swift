@@ -27,11 +27,13 @@ nonisolated enum QuotaText {
         return "\(mm) 分钟后回满"
     }
 
-    /// A row's note: which window it shows and when that fills up, or that it is full.
-    static func note(_ window: QuotaWindow, now: Date) -> String {
+    /// A row's note: which window it shows (or, on a provider's line, which part) and when that
+    /// fills up, or that it is full.
+    static func note(_ window: QuotaWindow, part: String? = nil, now: Date) -> String {
         if window.isFull { return "已满" }
-        guard let resetsAt = window.resetsAt else { return windowName(window.length) }
-        return "\(windowName(window.length)) · \(refill(in: resetsAt.timeIntervalSince(now)))"
+        let which = part ?? windowName(window.length)
+        guard let resetsAt = window.resetsAt else { return which }
+        return "\(which) · \(refill(in: resetsAt.timeIntervalSince(now)))"
     }
 
     /// A row whose reading is old says how old, in place of the reset.
@@ -42,31 +44,10 @@ nonisolated enum QuotaText {
         return "\(m / 1440) 天前更新"
     }
 
-    /// Under the big figure: when it runs out at this rate (only when that comes before the
-    /// reset), that it has run out, else when it fills up.
-    static func outlook(_ window: QuotaWindow, now: Date) -> String {
-        if window.isFull { return "已满" }
-        let refillText = window.resetsAt.map { refill(in: $0.timeIntervalSince(now)) }
-        if window.isEmpty { return refillText.map { "已用完 · \($0)" } ?? "已用完" }
-        if let dry = window.runsOut(at: now) {
-            let h = dry / 3600
-            if h >= 24 { return "约 \(Int((h / 24).rounded())) 天后用完" }
-            if h >= 1 { return "约 \(Int(h.rounded())) 小时后用完" }
-            return "约 \(max(1, Int((dry / 60).rounded()))) 分钟后用完"
-        }
-        return refillText ?? windowName(window.length)
-    }
-
-    /// Beside the big figure: whose quota and which window, "Antigravity · Gemini 每周".
-    static func heroTitle(provider: QuotaProvider, part: String?, window: QuotaWindow) -> String {
-        let whose = part.map { "\(provider.name) · \($0)" } ?? provider.name
-        return "\(whose) \(windowName(window.length))"
-    }
-
     static func accessibility(_ lines: [QuotaBoard.Line], now: Date) -> String {
         let spoken = lines.compactMap { line -> String? in
             guard let window = line.window else { return nil }
-            return "\(line.name) 剩 \(percent(window.remaining))%，\(note(window, now: now))"
+            return "\(line.name) 剩 \(percent(window.remaining))%，\(line.note)"
         }
         return spoken.isEmpty ? "AI 额度" : "AI 额度：" + spoken.joined(separator: "；")
     }

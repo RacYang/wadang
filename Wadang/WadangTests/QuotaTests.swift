@@ -178,14 +178,6 @@ struct QuotaWindowTests {
         #expect(DesignReadings.win(week, 1, 340_200).pace(at: now) == nil)
     }
 
-    @Test func runsOutAtTheAverageRateBeforeTheReset() throws {
-        let gemini = DesignReadings.win(week, 0.15, 340_200)
-        // 85% used in 264 600 s: the last 15% lasts 46 694 s, about 13 hours.
-        #expect(abs(try #require(gemini.runsOut(at: now)) - 46_694) < 1)
-        #expect(DesignReadings.win(week, 0.89, 397_620).runsOut(at: now) == nil)
-        #expect(DesignReadings.win(week, 0, 340_200).runsOut(at: now) == nil)
-    }
-
     @Test func aPassedResetMeansFullAgain() {
         let old = QuotaWindow(length: h5, remaining: 0.2, resetsAt: now.addingTimeInterval(-60))
         #expect(old.current(at: now) == QuotaWindow(length: h5, remaining: 1, resetsAt: nil))
@@ -235,15 +227,11 @@ struct QuotaTextTests {
         #expect(QuotaText.windowName(2 * 3600) == "2 小时")
     }
 
-    @Test func notesAndOutlooks() {
+    @Test func notes() {
         let gemini = DesignReadings.win(week, 0.15, 340_200)
         #expect(QuotaText.note(gemini, now: now) == "每周 · 3 天 22 小时后回满")
         #expect(QuotaText.note(DesignReadings.win(week, 1, 340_200), now: now) == "已满")
-        #expect(QuotaText.outlook(gemini, now: now) == "约 13 小时后用完")
-        #expect(QuotaText.outlook(DesignReadings.win(week, 0.89, 397_620), now: now) == "4 天 14 小时后回满")
-        #expect(QuotaText.outlook(DesignReadings.win(h5, 0, 5400), now: now) == "已用完 · 1 小时 30 分后回满")
-        #expect(QuotaText.outlook(DesignReadings.win(h5, 0.5, 17_000), now: now) == "约 17 分钟后用完")
-        #expect(QuotaText.outlook(DesignReadings.win(h5, 1, nil), now: now) == "已满")
+        #expect(QuotaText.note(DesignReadings.win(h5, 0, 5400), now: now) == "5 小时 · 1 小时 30 分后回满")
     }
 
     @Test func percentsAndAges() {
@@ -256,72 +244,106 @@ struct QuotaTextTests {
         #expect(QuotaText.readAge(20 * 60) == "20 分钟前更新")
         #expect(QuotaText.readAge(3 * 3600 + 100) == "3 小时前更新")
         #expect(QuotaText.readAge(2 * 86400) == "2 天前更新")
-        #expect(QuotaText.heroTitle(provider: .antigravity, part: "Gemini", window: DesignReadings.gemini.windows[1]) == "Antigravity · Gemini 每周")
-        #expect(QuotaText.heroTitle(provider: .codex, part: nil, window: DesignReadings.win(week, 0.87, 1)) == "Codex 每周")
     }
 }
 
 struct QuotaBoardTests {
     let now = DesignReadings.now
 
-    @Test func theDesignsCard() throws {
+    @Test func theDesignsCardOpensWithALinePerProvider() {
         let board = QuotaBoard(readings: DesignReadings.readings(), now: now)
-        #expect(board.lines.map(\.kind) == [.main, .sub, .main, .heading, .sub, .sub])
-        #expect(board.lines.map(\.name) == ["Claude", "Fable", "Codex", "Antigravity", "Gemini", "Claude 与 GPT"])
-        #expect(board.lines.map(\.note) == ["每周 · 4 天 14 小时后回满", "已满", "每周 · 1 天 5 小时后回满", "",
-                                            "每周 · 3 天 22 小时后回满", "已满"])
+        #expect(board.lines.map(\.kind) == [.main, .main, .main])
+        #expect(board.lines.map(\.name) == ["Claude", "Codex", "Antigravity"])
+        // Antigravity's line is its tightest part, named in the note.
+        #expect(board.lines.map(\.note) == ["每周 · 4 天 14 小时后回满", "每周 · 1 天 5 小时后回满", "Gemini · 3 天 22 小时后回满"])
         #expect(board.lines.allSatisfy { !$0.stale })
-        let hero = try #require(board.hero)
-        #expect(hero.provider == .antigravity)
-        #expect(hero.part == "Gemini")
-        #expect(hero.window.length == week)
-        // Claude 89%, Codex 87%, Antigravity's tightest 15%.
-        #expect(board.glyph == [4, 4, 1])
-        #expect(board.lines.reduce(0) { $0 + $1.height } <= QuotaBoard.linesSpace)
+        // Claude 89%, Codex 87%, Antigravity's tightest 15%: the same as the lines.
+        #expect(board.glyph.map { ($0 * 100).rounded() } == [89, 87, 15])
+        #expect(board.lines.map { ($0.window!.remaining * 100).rounded() } == [89, 87, 15])
+        #expect(board.expandable == [.claude, .antigravity] && board.expanded == nil)
+        // Each row 51 with 16 between providers; 20 above, 4 more under the last.
+        let short: CGFloat = 20 + 3 * (51 + 16) + 4
+        #expect(board.cardHeight == short)
+        #expect(board.lines.allSatisfy { $0.endsGroup })
+    }
+
+    @Test func aProviderOpensToItsParts() {
+        let claude = QuotaBoard(readings: DesignReadings.readings(), now: now, expanded: .claude)
+        #expect(claude.lines.map(\.kind) == [.main, .sub, .main, .main])
+        #expect(claude.lines.map(\.name) == ["Claude", "Fable", "Codex", "Antigravity"])
+        #expect(claude.expanded == .claude)
+        let antigravity = QuotaBoard(readings: DesignReadings.readings(), now: now, expanded: .antigravity)
+        // With no quota of its own, Antigravity's row stays its tightest part, the parts under it.
+        #expect(antigravity.lines.map(\.kind) == [.main, .main, .main, .sub, .sub])
+        #expect(antigravity.lines.map(\.note) == ["每周 · 4 天 14 小时后回满", "每周 · 1 天 5 小时后回满",
+                                                  "Gemini · 3 天 22 小时后回满", "每周 · 3 天 22 小时后回满", "已满"])
+        #expect(antigravity.lines.map(\.endsGroup) == [true, true, false, false, true])
+        let tall: CGFloat = 20 + 67 + 67 + (51 + 12) + (44 + 10) + (44 + 16) + 4
+        #expect(antigravity.cardHeight == tall)
+        // Codex has no parts: nothing to open.
+        let codex = QuotaBoard(readings: DesignReadings.readings(), now: now, expanded: .codex)
+        #expect(codex.lines.count == 3 && codex.expanded == nil)
+    }
+
+    @Test func aClickFindsTheProviderUnderIt() {
+        let board = QuotaBoard(readings: DesignReadings.readings(), now: now, expanded: .claude)
+        // Claude 20..<83, Fable 83..<143, Codex 143..<210, Antigravity 210..<277.
+        #expect(board.provider(atY: 30) == .claude)
+        #expect(board.provider(atY: 120) == .claude)
+        #expect(board.provider(atY: 150) == .codex)
+        #expect(board.provider(atY: 250) == .antigravity)
+        #expect(board.provider(atY: 5) == nil)
+        #expect(board.provider(atY: 280) == nil)
     }
 
     @Test func providersNotShownLeaveNoLineOrRow() {
         let board = QuotaBoard(readings: [.codex: QuotaReading(quota: DesignReadings.codex, readAt: now)], now: now)
         #expect(board.lines.map(\.name) == ["Codex"])
-        #expect(board.hero?.provider == .codex)
-        #expect(board.glyph == [4])
+        #expect(board.glyph.map { ($0 * 100).rounded() } == [87])
+        let short: CGFloat = 20 + 67 + 4
+        #expect(board.cardHeight == short)
         let none = QuotaBoard(readings: [:], now: now)
-        #expect(none.lines.isEmpty && none.hero == nil && none.glyph.isEmpty)
+        #expect(none.lines.isEmpty && none.glyph.isEmpty && none.cardHeight == QuotaBoard.emptyHeight)
     }
 
-    @Test func anOldReadingSaysHowOld() throws {
+    @Test func anOldReadingSaysHowOld() {
         var readings = DesignReadings.readings()
         readings[.claude] = QuotaReading(quota: DesignReadings.claude, readAt: now.addingTimeInterval(-3 * 3600))
-        let board = QuotaBoard(readings: readings, now: now)
+        let board = QuotaBoard(readings: readings, now: now, expanded: .claude)
         #expect(board.lines[0].stale && board.lines[1].stale && !board.lines[2].stale)
         #expect(board.lines[0].note == "每周 · 3 小时前更新")
         #expect(board.lines[1].note == "已满 · 3 小时前更新")
+        readings[.antigravity] = QuotaReading(quota: DesignReadings.antigravity, readAt: now.addingTimeInterval(-3 * 3600))
+        #expect(QuotaBoard(readings: readings, now: now).lines[2].note == "Gemini · 3 小时前更新")
         let recent = QuotaBoard(readings: DesignReadings.readings(at: now.addingTimeInterval(-10 * 60)), now: now)
         #expect(recent.lines.allSatisfy { !$0.stale })
-        #expect(recent.hero?.staleFor == nil)
-        // The big figure says so too when it comes from the old reading.
-        let alone = QuotaBoard(readings: [.claude: readings[.claude]!], now: now)
-        let staleFor = try #require(alone.hero?.staleFor)
-        #expect(abs(staleFor - 3 * 3600) < 1)
     }
 
-    @Test func anEmptyWindowLeads() {
+    @Test func anEmptyWindowShowsAndDarkensItsRow() {
         var readings = DesignReadings.readings()
         let claude = ProviderQuota(provider: .claude,
                                    own: QuotaPool(name: "Claude", windows: [DesignReadings.win(h5, 0, 5400), DesignReadings.win(week, 0.41, 200_000)]),
                                    parts: [])
         readings[.claude] = QuotaReading(quota: claude, readAt: now)
         let board = QuotaBoard(readings: readings, now: now)
-        #expect(board.hero?.provider == .claude)
-        #expect(board.hero?.window.length == h5)
-        #expect(board.glyph == [0, 4, 1])
+        #expect(board.lines[0].window?.length == h5)
+        #expect(board.glyph.map { ($0 * 100).rounded() } == [0, 87, 15])
     }
 
-    @Test func litDotsNeverHideWhatIsLeft() {
-        #expect(QuotaBoard.litDots(0) == 0)
-        #expect(QuotaBoard.litDots(0.05) == 1)
-        #expect(QuotaBoard.litDots(0.5) == 3)
-        #expect(QuotaBoard.litDots(1) == 5)
+    @Test func barsNeverHideWhatIsLeft() {
+        #expect(QuotaGlyph.fill(0) == 0)
+        #expect(QuotaGlyph.fill(0.01) == 6)    // the round foot, 3 pt
+        #expect(QuotaGlyph.fill(0.5) == 14)
+        #expect(QuotaGlyph.fill(1) == 28)
+        #expect(QuotaGlyph.fill(1.2) == 28)
+        // The card's dots too: anything left lights one.
+        #expect(QuotaBoard.litDots(0.004, of: 20) == 0)
+        #expect(QuotaBoard.litDots(0.01, of: 20) == 1)
+        #expect(QuotaBoard.litDots(0.5, of: 20) == 10)
+        #expect(QuotaBoard.litDots(1.2, of: 20) == 20)
+        // Redrawn only when a bar moves by half a point.
+        #expect(QuotaGlyph(remaining: [0.5]) == QuotaGlyph(remaining: [0.505]))
+        #expect(QuotaGlyph(remaining: [0.5]) != QuotaGlyph(remaining: [0.55]))
     }
 
     @Test func fullPartsFoldFirstWhenTheCardIsFull() {
@@ -335,20 +357,23 @@ struct QuotaBoardTests {
         let antigravity = ProviderQuota(provider: .antigravity, own: nil,
                                         parts: DesignReadings.antigravity.parts + [QuotaPool(name: "Image", windows: [DesignReadings.win(week, 1, nil)])])
         readings[.antigravity] = QuotaReading(quota: antigravity, readAt: now)
-        let board = QuotaBoard(readings: readings, now: now)
-        #expect(board.lines.map(\.kind) == [.main, .sub, .folded, .main, .heading, .sub])
-        #expect(board.lines.map(\.name) == ["Claude", "Sonnet", "Fable、Opus", "Codex", "Antigravity", "Gemini"])
-        #expect(board.lines[2].note == "已满")
-        #expect(board.lines[4].note == "Claude 与 GPT、Image 已满")
-        #expect(board.lines.reduce(0) { $0 + $1.height } <= QuotaBoard.linesSpace)
+        // Claude, Sonnet, the folded line, Codex, Antigravity.
+        let opened = QuotaBoard(readings: readings, now: now, expanded: .claude, space: 63 + 54 + 30 + 67 + 67)
+        #expect(opened.lines.map(\.kind) == [.main, .sub, .folded, .main, .main])
+        #expect(opened.lines.map(\.name) == ["Claude", "Sonnet", "Fable、Opus", "Codex", "Antigravity"])
+        #expect(opened.lines[2].note == "已满")
+        let board = QuotaBoard(readings: readings, now: now, expanded: .antigravity, space: 67 + 67 + 63 + 54 + 30)
+        #expect(board.lines.map(\.kind) == [.main, .main, .main, .sub, .folded])
+        #expect(board.lines.map(\.name) == ["Claude", "Codex", "Antigravity", "Gemini", "Claude 与 GPT、Image"])
+        #expect(board.lines[4].note == "已满")
     }
 
     @Test func partsThatLeastNeedWatchingGoWhenFoldingIsNotEnough() {
         let parts = (0..<6).map { QuotaPool(name: "P\($0)", windows: [DesignReadings.win(week, 0.4 + 0.1 * Double($0), 300_000)]) }
         let readings = [QuotaProvider.antigravity: QuotaReading(quota: ProviderQuota(provider: .antigravity, own: nil, parts: parts), readAt: now)]
-        let board = QuotaBoard(readings: readings, now: now, space: 22 + 3 * 34)
-        #expect(board.lines.map(\.name) == ["Antigravity", "P0", "P1", "P2"])
-        #expect(board.lines[0].note == "另 3 项")
+        let board = QuotaBoard(readings: readings, now: now, expanded: .antigravity, space: 63 + 3 * 54 + 30)
+        #expect(board.lines.map(\.name) == ["Antigravity", "P0", "P1", "P2", ""])
+        #expect(board.lines[4].kind == .folded && board.lines[4].note == "另 3 项")
     }
 }
 
@@ -371,6 +396,30 @@ struct QuotaLedgerTests {
         #expect(ledger.readings.isEmpty)
         ledger.apply(.read(ProviderQuota(provider: .codex, own: nil, parts: [])), for: .codex, at: now)
         #expect(ledger.readings.isEmpty)
+    }
+}
+
+struct ClaudeRenewalTests {
+    let now = DesignReadings.now
+
+    @Test func askedAtMostHourlyAndLessOftenWhileItDoesNotHelp() {
+        var renewal = ClaudeRenewal()
+        #expect(renewal.isDue(at: now))
+        renewal.tried(at: now, renewed: false)
+        #expect(!renewal.isDue(at: now.addingTimeInterval(59 * 60)))
+        #expect(renewal.isDue(at: now.addingTimeInterval(3600)))
+        // Two hours after a second miss, then four, up to eight.
+        renewal.tried(at: now, renewed: false)
+        #expect(renewal.notBefore == now.addingTimeInterval(2 * 3600))
+        renewal.tried(at: now, renewed: false)
+        renewal.tried(at: now, renewed: false)
+        renewal.tried(at: now, renewed: false)
+        #expect(renewal.notBefore == now.addingTimeInterval(8 * 3600))
+        // A renewal that worked starts over at an hour.
+        renewal.tried(at: now, renewed: true)
+        #expect(renewal.notBefore == now.addingTimeInterval(3600))
+        renewal.tried(at: now, renewed: false)
+        #expect(renewal.notBefore == now.addingTimeInterval(3600))
     }
 }
 

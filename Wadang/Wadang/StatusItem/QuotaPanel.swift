@@ -1,163 +1,192 @@
 import AppKit
 import SwiftUI
 
+/// Which provider's parts the card shows: none when it opens.
+@MainActor @Observable
+final class QuotaCardState {
+    var expanded: QuotaProvider?
+}
+
 /// The quota card bound to the live monitor; the times in it move on every half minute while it
-/// is open.
+/// is open. Clicking a provider's row opens its parts and closes any other's; clicking it again
+/// closes them.
 struct QuotaPanel: View {
     let monitor: QuotaMonitor
     let visibility: CardVisibility
+    let state: QuotaCardState
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 30, paused: !visibility.isShown)) { _ in
             // The clock itself, not the timeline's date: that one is old for a moment after a pause.
-            QuotaCardContent(readings: monitor.ledger.readings, loading: monitor.isLoading, now: .now)
+            QuotaCardContent(readings: monitor.ledger.readings, loading: monitor.isLoading, now: .now,
+                             expanded: state.expanded) { provider in
+                state.expanded = state.expanded == provider ? nil : provider
+            }
         }
     }
 }
 
 /// The card drawn from readings at a moment, so every state can be rendered without live data.
 ///
-/// The big figure is the window furthest behind its pace, with whose it is and, when use runs
-/// ahead of time, when it runs out at this rate. Under it each provider has a line, and a provider
-/// that splits its quota lists the parts indented under its name, tied by a hairline. Every line
-/// has the same 26 dots, so lines compare by count: lit dots are what is left, amber when it goes
-/// faster than time, and the triangle is where it would be had use been spread evenly to the reset.
+/// One row per provider: its tightest quota as a big figure on the left, and beside it the name, a
+/// line of dots and which window refills when. A provider that splits its quota has a chevron and,
+/// opened, lists its parts under its row, smaller, tied by a hairline. The card is as tall as its
+/// rows. Every row has the same 20 dots, so rows compare by count: lit dots are what is left, amber
+/// when it goes faster than time, and the triangle is where it would be had use been spread evenly
+/// to the reset.
 struct QuotaCardContent: View {
     let readings: [QuotaProvider: QuotaReading]
     var loading = false
     let now: Date
+    var expanded: QuotaProvider?
+    var onToggle: ((QuotaProvider) -> Void)?
 
     static let amber = Color(red: 1, green: 159 / 255, blue: 10 / 255)
 
+    /// The figures end at `figureEdge`; a provider's name and dots run from `mainX` to `rightX`, its
+    /// parts' from `subX`, the hairline tying them at `tieX`.
+    private enum Grid {
+        static let figureEdge: CGFloat = 78, mainX: CGFloat = 94, subX: CGFloat = 107, rightX: CGFloat = 276
+        static let tieX: CGFloat = 99, dots = 20
+    }
+
     var body: some View {
-        let board = QuotaBoard(readings: readings, now: now)
-        Canvas { ctx, _ in
+        let board = QuotaBoard(readings: readings, now: now, expanded: expanded)
+        Canvas { ctx, size in
             if board.lines.isEmpty {
                 Self.text(&ctx, loading ? "正在读取额度…" : "没有已登录的 Claude Code、Codex 或 Antigravity",
                           .system(size: 12, weight: .medium), .white.opacity(0.5),
-                          at: CGPoint(x: Card.size.width / 2, y: Card.size.height / 2), anchor: .center)
+                          at: CGPoint(x: size.width / 2, y: size.height / 2), anchor: .center)
                 return
             }
-            if let hero = board.hero { drawHero(&ctx, hero) }
-            drawLines(&ctx, board.lines)
+            drawLines(&ctx, board)
         }
-        .frame(width: Card.size.width, height: Card.size.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { location in
+            guard let provider = board.provider(atY: location.y), board.expandable.contains(provider) else { return }
+            onToggle?(provider)
+        }
         .background(Card.background)
         .environment(\.colorScheme, .dark)
         .accessibilityElement()
         .accessibilityLabel(QuotaText.accessibility(board.lines, now: now))
     }
 
-    // MARK: the big figure
+    // MARK: the rows
 
-    private func drawHero(_ ctx: inout GraphicsContext, _ hero: QuotaBoard.Hero) {
-        let size: CGFloat = 52, unitSize = size * 0.31
-        let origin = CGPoint(x: 20, y: 10)
-        // From an old reading: dimmed like its line, and how old it is in place of the outlook.
-        let stale = hero.staleFor != nil
-        let digits = Self.text(&ctx, QuotaText.percent(hero.window.remaining), .system(size: size, weight: .semibold),
-                               .white.opacity(stale ? 0.55 : 1), at: origin, tracking: -1.5)
-        // The sign hangs from the digits' cap line.
-        let big = NSFont.systemFont(ofSize: size, weight: .semibold), unit = NSFont.systemFont(ofSize: unitSize, weight: .semibold)
-        let rise = (big.ascender - big.capHeight) - (unit.ascender - unit.capHeight)
-        Self.text(&ctx, "%", .system(size: unitSize, weight: .semibold), .white.opacity(0.5),
-                  at: CGPoint(x: origin.x + digits.width + 2, y: origin.y + rise))
-        let behind = !stale && (hero.window.isBehind(at: now) || (hero.window.isEmpty && !hero.window.isFull))
-        Self.text(&ctx, QuotaText.heroTitle(provider: hero.provider, part: hero.part, window: hero.window),
-                  .system(size: 12, weight: .medium), .white.opacity(0.45), at: CGPoint(x: 278, y: 24), anchor: .topTrailing)
-        Self.text(&ctx, hero.staleFor.map(QuotaText.readAge) ?? QuotaText.outlook(hero.window, now: now), .system(size: 12, weight: .medium),
-                  behind ? Self.amber.opacity(0.9) : .white.opacity(0.5), at: CGPoint(x: 278, y: 41), anchor: .topTrailing)
-    }
-
-    // MARK: the lines
-
-    private func drawLines(_ ctx: inout GraphicsContext, _ lines: [QuotaBoard.Line]) {
+    private func drawLines(_ ctx: inout GraphicsContext, _ board: QuotaBoard) {
         var y = QuotaBoard.linesTop
-        var groupTop: CGFloat?
-        for (i, line) in lines.enumerated() {
-            let sub = line.kind == .sub || line.kind == .folded
-            let x0: CGFloat = sub ? 38 : 24, x1: CGFloat = 276
-            let nameFont: Font = sub ? .system(size: 11.5, weight: .medium) : .system(size: 12.5, weight: .semibold)
-            /// The name at the left, cut short to `width`; returns where the note starts.
-            func drawName(width: CGFloat) -> CGFloat {
+        var tieTop: CGFloat?
+        for (i, line) in board.lines.enumerated() {
+            let next = i + 1 < board.lines.count ? board.lines[i + 1] : nil
+            var tieEnd = y + 7
+            if let window = line.window {
+                let sub = line.kind == .sub
+                tieEnd = drawRow(&ctx, line, window, y: y, sub: sub,
+                                 chevron: sub || !board.expandable.contains(line.provider) ? nil : board.expanded == line.provider)
+            } else {
+                // Parts folded away: what is said of them.
                 let name = line.name.isEmpty ? .zero
-                    : Self.text(&ctx, line.name, nameFont, .white.opacity(sub ? 0.66 : 0.85), at: CGPoint(x: x0, y: y), width: width)
-                return x0 + (name.width > 0 ? name.width + 7 : 0)
+                    : Self.text(&ctx, line.name, .system(size: 11, weight: .medium), .white.opacity(0.5),
+                                at: CGPoint(x: Grid.subX, y: y), width: Grid.rightX - Grid.subX)
+                let noteX = Grid.subX + (name.width > 0 ? name.width + 6 : 0)
+                Self.text(&ctx, line.note, .system(size: 10.5, weight: .medium), .white.opacity(0.3),
+                          at: CGPoint(x: noteX, y: y + 0.5), width: Grid.rightX - noteX)
             }
-            // A hairline ties a provider's parts to its name.
-            func tie(to bottom: CGFloat) {
-                let next = i + 1 < lines.count ? lines[i + 1] : nil
-                guard sub, next?.kind != .sub, next?.kind != .folded, let top = groupTop else { return }
+            if line.kind == .main { tieTop = y + line.block + 3 }
+            // A hairline ties a provider's parts to its row.
+            if line.kind != .main, next?.kind != .sub, next?.kind != .folded, let top = tieTop {
                 var tie = Path()
-                tie.move(to: CGPoint(x: 29, y: top))
-                tie.addLine(to: CGPoint(x: 29, y: bottom))
+                tie.move(to: CGPoint(x: Grid.tieX, y: top))
+                tie.addLine(to: CGPoint(x: Grid.tieX, y: tieEnd))
                 ctx.stroke(tie, with: .color(.white.opacity(0.12)), style: StrokeStyle(lineWidth: 1, lineCap: .round))
             }
-            guard let window = line.window else {
-                // A provider with no quota of its own (its name), or parts folded away: what is
-                // said of the folded parts.
-                let noteX = drawName(width: x1 - x0)
-                if !line.note.isEmpty {
-                    Self.text(&ctx, line.note, .system(size: 10.5, weight: .medium), .white.opacity(0.3),
-                              at: CGPoint(x: noteX, y: y + (sub ? 1 : 2)), width: x1 - noteX)
-                }
-                if line.kind == .heading { groupTop = y + 19 }
-                tie(to: y + 8)
-                y += line.height
-                continue
+            // A finer one parts the providers.
+            if line.endsGroup, next != nil {
+                let at = y + line.block + QuotaBoard.groupGap / 2
+                ctx.fill(Path(CGRect(x: 22, y: at - 0.25, width: 256, height: 0.5)), with: .color(.white.opacity(0.08)))
             }
-            if !sub { groupTop = y + 27 }
-            let behind = window.isBehind(at: now)
-            let tone = behind ? Self.amber : .white
-
-            // The figure at the right, then the name and the note in what room is left.
-            let figureSize: CGFloat = sub ? 11.5 : 12.5
-            let sign = Self.text(&ctx, "%", .system(size: figureSize, weight: .semibold), .white.opacity(0.42),
-                                 at: CGPoint(x: x1, y: y), anchor: .topTrailing)
-            let figureOpacity = (behind ? 1 : sub ? 0.78 : 0.92) * (line.stale ? 0.55 : 1)
-            let figure = Self.text(&ctx, QuotaText.percent(window.remaining),
-                                   .system(size: figureSize, weight: .semibold).monospacedDigit(),
-                                   (behind ? Self.amber : .white).opacity(figureOpacity),
-                                   at: CGPoint(x: x1 - sign.width, y: y), anchor: .topTrailing)
-            let noteX = drawName(width: x1 - sign.width - figure.width - 8 - x0)
-            Self.text(&ctx, line.note, .system(size: 10.5, weight: .medium), .white.opacity(0.3),
-                      at: CGPoint(x: noteX, y: y + (sub ? 1 : 2)), width: x1 - sign.width - figure.width - 8 - noteX)
-
-            // The dots: the same count on every line, so lines compare by count.
-            let dy: CGFloat = sub ? 19 : 21, r: CGFloat = sub ? 2.4 : 2.9, count = 26
-            let pitch = (x1 - x0) / CGFloat(count - 1)
-            let lit = Int((window.remaining * Double(count)).rounded())
-            func dot(_ j: Int) -> Path {
-                let c = CGPoint(x: x0 + CGFloat(j) * pitch, y: y + dy)
-                return Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
-            }
-            for j in lit..<max(lit, count) { ctx.fill(dot(j), with: .color(.white.opacity(0.09))) }
-            if lit > 0 {
-                let litOpacity = sub && !behind ? 0.72 : 1
-                if line.stale {
-                    // An old reading: the same dots without their glow, dimmed.
-                    for j in 0..<lit { ctx.fill(dot(j), with: .color(tone.opacity(litOpacity * 0.4))) }
-                } else {
-                    // SwiftUI's shadow is tighter than Core Graphics' at the same blur: these match
-                    // the design's 3.2 / 0.7 (2.4 / 0.5 for parts) drawn with Core Graphics.
-                    ctx.drawLayer { layer in
-                        layer.addFilter(.shadow(color: tone.opacity(sub ? 0.26 : 0.3), radius: sub ? 3 : 4))
-                        for j in 0..<lit { layer.fill(dot(j), with: .color(tone.opacity(litOpacity))) }
-                    }
-                }
-            }
-            if let pace = window.pace(at: now) {
-                let tip = CGPoint(x: x0 + (x1 - x0) * CGFloat(pace), y: y + dy + r + 2.5)
-                var mark = Path()
-                mark.move(to: tip)
-                mark.addLine(to: CGPoint(x: tip.x - 2.5, y: tip.y + 4.5))
-                mark.addLine(to: CGPoint(x: tip.x + 2.5, y: tip.y + 4.5))
-                mark.closeSubpath()
-                ctx.fill(mark, with: .color(.white.opacity(0.6)))
-            }
-            tie(to: y + dy)
             y += line.height
         }
+    }
+
+    /// A provider's row, or a part's (smaller and dimmer): the figure, the name with the chevron of
+    /// one that opens, the dots with the pace mark, and the note. Returns the dots' middle.
+    private func drawRow(_ ctx: inout GraphicsContext, _ line: QuotaBoard.Line, _ window: QuotaWindow,
+                         y: CGFloat, sub: Bool, chevron open: Bool?) -> CGFloat {
+        let behind = window.isBehind(at: now)
+        let tone = behind ? Self.amber : .white
+        let x0 = sub ? Grid.subX : Grid.mainX, x1 = Grid.rightX
+        let dotsY = y + (sub ? 20 : 25), r: CGFloat = sub ? 2.2 : 2.7
+
+        // The figure, its caps centred on the dots, the unit hanging at the cap line.
+        let size: CGFloat = sub ? 17 : 28, unitSize: CGFloat = sub ? 8.5 : 12
+        let big = NSFont.systemFont(ofSize: size, weight: .semibold), unit = NSFont.systemFont(ofSize: unitSize, weight: .semibold)
+        let capTop = dotsY - big.capHeight / 2
+        let fade = line.stale ? 0.55 : 1
+        let sign = Self.text(&ctx, "%", .system(size: unitSize, weight: .semibold),
+                             (behind ? Self.amber.opacity(0.7) : .white.opacity(0.42)).opacity(fade),
+                             at: CGPoint(x: Grid.figureEdge, y: capTop - (unit.ascender - unit.capHeight)), anchor: .topTrailing)
+        Self.text(&ctx, QuotaText.percent(window.remaining), .system(size: size, weight: .semibold).monospacedDigit(),
+                  tone.opacity((behind ? 1 : sub ? 0.8 : 0.95) * fade),
+                  at: CGPoint(x: Grid.figureEdge - sign.width - (sub ? 1 : 1.5), y: capTop - (big.ascender - big.capHeight)),
+                  anchor: .topTrailing, tracking: sub ? 0 : -0.5)
+
+        // The name, with the chevron of a provider that opens.
+        let name = Self.text(&ctx, line.name, sub ? .system(size: 11.5, weight: .medium) : .system(size: 13, weight: .semibold),
+                             .white.opacity(sub ? 0.66 : 0.88), at: CGPoint(x: x0, y: y), width: x1 - x0 - 14)
+        if let open {
+            let c = CGPoint(x: x0 + name.width + 8, y: y + 8.5)
+            var mark = Path()
+            if open {
+                mark.move(to: CGPoint(x: c.x - 2.5, y: c.y - 1.25))
+                mark.addLine(to: CGPoint(x: c.x, y: c.y + 1.25))
+                mark.addLine(to: CGPoint(x: c.x + 2.5, y: c.y - 1.25))
+            } else {
+                mark.move(to: CGPoint(x: c.x - 1.25, y: c.y - 2.5))
+                mark.addLine(to: CGPoint(x: c.x + 1.25, y: c.y))
+                mark.addLine(to: CGPoint(x: c.x - 1.25, y: c.y + 2.5))
+            }
+            ctx.stroke(mark, with: .color(.white.opacity(0.42)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+        }
+
+        // The dots: the same count on every row, so rows compare by count.
+        let pitch = (x1 - x0) / CGFloat(Grid.dots - 1)
+        let lit = QuotaBoard.litDots(window.remaining, of: Grid.dots)
+        func dot(_ j: Int) -> Path {
+            let c = CGPoint(x: x0 + CGFloat(j) * pitch, y: dotsY)
+            return Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+        }
+        for j in lit..<max(lit, Grid.dots) { ctx.fill(dot(j), with: .color(.white.opacity(0.09))) }
+        if lit > 0 {
+            let litOpacity = sub && !behind ? 0.72 : 1
+            if line.stale {
+                // An old reading: the same dots without their glow, dimmed.
+                for j in 0..<lit { ctx.fill(dot(j), with: .color(tone.opacity(litOpacity * 0.4))) }
+            } else {
+                // SwiftUI's shadow is tighter than Core Graphics' at the same blur: these match the
+                // design's 3.2 / 0.7 (2.4 / 0.5 for parts) drawn with Core Graphics.
+                ctx.drawLayer { layer in
+                    layer.addFilter(.shadow(color: tone.opacity(sub ? 0.26 : 0.3), radius: sub ? 3 : 4))
+                    for j in 0..<lit { layer.fill(dot(j), with: .color(tone.opacity(litOpacity))) }
+                }
+            }
+        }
+        if let pace = window.pace(at: now) {
+            let tip = CGPoint(x: x0 + (x1 - x0) * CGFloat(pace), y: dotsY + r + 2.5)
+            var mark = Path()
+            mark.move(to: tip)
+            mark.addLine(to: CGPoint(x: tip.x - 2.5, y: tip.y + 4.5))
+            mark.addLine(to: CGPoint(x: tip.x + 2.5, y: tip.y + 4.5))
+            mark.closeSubpath()
+            ctx.fill(mark, with: .color(.white.opacity(0.6)))
+        }
+
+        // Which window and when it refills, or how old the reading is.
+        Self.text(&ctx, line.note, .system(size: sub ? 10 : 10.5, weight: .medium), .white.opacity(0.3),
+                  at: CGPoint(x: x0, y: y + (sub ? 32 : 38)), width: x1 - x0)
+        return dotsY
     }
 
     /// Draws one line of text and returns its size. With `width`, a longer text ends in "…".
