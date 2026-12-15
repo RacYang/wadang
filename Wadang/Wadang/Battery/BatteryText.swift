@@ -16,7 +16,7 @@ nonisolated enum BatteryText {
     }
 
     /// "X 后充满" while charging, "X 后耗尽" while draining, otherwise `nil`. Short enough to sit
-    /// between the dial's two ends at six o'clock.
+    /// under the charge.
     static func time(_ status: BatteryStatus) -> String? {
         guard let minutes = status.minutesRemaining else { return nil }
         switch status.flow {

@@ -11,7 +11,7 @@ final class ClockModel {
         didSet { zone.save(to: defaults) }
     }
 
-    /// The zone list, built in the background when the card opens so the list opens at once.
+    /// The zone list, built in the background when the panel opens so the list opens at once.
     @ObservationIgnored private(set) var catalog: ClockZoneCatalog?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var timer: Timer?
@@ -29,7 +29,7 @@ final class ClockModel {
 
     /// Builds the zone list off the main thread unless the current one still holds: names and
     /// offsets are taken at build time, so it is rebuilt after the next daylight saving switch.
-    /// The first build also reads the zones' coordinates, so the card's first draw does not.
+    /// The first build also reads the zones' coordinates, so the panel's first draw does not.
     func prepareCatalog() {
         if let catalog, catalog.isValid(at: Date()) { return }
         guard catalogTask == nil else { return }

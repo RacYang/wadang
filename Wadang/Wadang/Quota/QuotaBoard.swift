@@ -11,35 +11,31 @@ nonisolated struct QuotaReading: Equatable, Sendable {
     func isStale(at now: Date) -> Bool { now.timeIntervalSince(readAt) > Self.staleAfter }
 }
 
-/// What the quota dial and the menu bar glyph show at a moment, worked out from the readings: the
-/// ring in one part per provider shown, each its tightest quota; and for a provider with more than
-/// one, the ring it turns into, a part for each of its windows and sub-quotas.
+/// What the quota circle and the menu bar glyph show at a moment, worked out from the readings: the
+/// scale in one part per provider shown, each its tightest quota; and for a provider with more than
+/// one, the scale it opens into, a part for each of its windows and sub-quotas.
 nonisolated struct QuotaBoard: Equatable, Sendable {
-    /// One part of the ring.
+    /// One part of the scale.
     struct Segment: Equatable, Sendable {
-        /// Bent along the part's inner side.
+        /// Under the part's figure.
         let name: String
         /// What the part shows; nil when there is nothing to show (not signed in, not read yet).
         let window: QuotaWindow?
-        /// Taken a while ago: drawn dim.
+        /// Taken a while ago: drawn gray.
         let stale: Bool
         /// Which window and when it fills, or how old the reading is, for VoiceOver.
         let note: String
     }
 
-    /// The providers shown, in ring order.
+    /// The providers shown, in order round the scale.
     let providers: [QuotaProvider]
     /// One per provider shown, in the same order.
     let segments: [Segment]
-    /// For each provider with more than one window or sub-quota, its own ring.
+    /// For each provider with more than one window or sub-quota, its own scale.
     let parts: [QuotaProvider: [Segment]]
 
-    /// Providers whose figure turns the ring into their parts.
+    /// Providers whose figure opens into their parts.
     var expandable: Set<QuotaProvider> { Set(parts.keys) }
-
-    /// One place per provider shown: the share left of its tightest window, nil for one with
-    /// nothing to show.
-    var glyph: [Double?] { segments.map { $0.window?.remaining } }
 
     init(readings: [QuotaProvider: QuotaReading], now: Date, providers: [QuotaProvider] = QuotaProvider.allCases) {
         self.providers = providers
@@ -78,10 +74,5 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
     static func note(_ window: QuotaWindow, stale: Bool, age: TimeInterval, now: Date) -> String {
         guard stale else { return QuotaText.note(window, now: now) }
         return "\(QuotaText.windowName(window.length)) · \(QuotaText.readAge(age))"
-    }
-
-    /// How many of `count` steps are lit for `remaining`: anything left lights at least one.
-    static func litSteps(_ remaining: Double, of count: Int) -> Int {
-        remaining < 0.005 ? 0 : min(count, max(1, Int((remaining * Double(count)).rounded())))
     }
 }

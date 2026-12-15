@@ -1,139 +1,115 @@
-// Renders the dial panel in every state to build/render/panel.png, four per row, and the pulse
-// at four moments to build/render/pulse.png.
+// The panel in every state the design has, light and dark, at 2x.
+// Build: see tools/render-panel.sh
 import AppKit
 import SwiftUI
-func props(power: Int64, connected: Bool, percent: Int, load: Int, adapterIn: Int,
-           full: Bool = false, toFull: Int = 65535) -> [String: Any] {
-    let p: [String: Any] = [
-        "CurrentCapacity": NSNumber(value: percent),
-        "ExternalConnected": NSNumber(value: connected),
-        "FullyCharged": NSNumber(value: full),
-        "Voltage": NSNumber(value: 11800),
-        "AvgTimeToFull": NSNumber(value: toFull),
-        "PowerTelemetryData": ["SystemLoad": NSNumber(value: load), "SystemPowerIn": NSNumber(value: adapterIn)],
-        "BatteryData": [
-            "BatteryPower": NSNumber(value: UInt64(bitPattern: power)),
-            "AppleRawCurrentCapacity": NSNumber(value: 6246 * percent / 100),
-            "AppleRawMaxCapacity": NSNumber(value: 6246),
-        ],
-    ]
-    return p
+
+let three = Module.allCases
+let here = ClockGauge(now: afternoon, zone: .system, system: losAngeles)
+
+func panel(_ modules: [Module] = three, focus: Module? = nil, drill: PanelState.Drill? = nil, _ status: BatteryStatus = charging,
+           use: PowerUse? = nil, clock: ClockGauge = here, quota: QuotaBoard = board(fast), moment: Double? = nil) -> AnyView {
+    AnyView(PanelContent(arrangement: Arrangement(modules: modules, focus: focus), drill: drill, battery: BatteryGauge(status: status), use: use,
+                         clock: clock, board: quota, now: afternoon, moment: moment).modifier(CardShape()))
 }
 
-let cases: [(String, [String: Any], Bool)] = [
-    ("正在充电", props(power: 16_000, connected: true, percent: 21, load: 17_000, adapterIn: 33_000, toFull: 312), false),
-    ("慢速充电", props(power: 3_000, connected: true, percent: 21, load: 27_000, adapterIn: 30_000, toFull: 700), false),
-    ("充电完成", props(power: 0, connected: true, percent: 100, load: 9_000, adapterIn: 9_000, full: true), false),
-    ("暂停充电", props(power: 0, connected: true, percent: 80, load: 11_000, adapterIn: 11_000), false),
-    ("供电不足", props(power: -38_576, connected: true, percent: 16, load: 71_803, adapterIn: 33_227), false),
-    ("用电池", props(power: -9_000, connected: false, percent: 63, load: 9_000, adapterIn: 0), false),
-    ("电量不足", props(power: -6_000, connected: false, percent: 8, load: 6_000, adapterIn: 0), false),
-    ("省电模式", props(power: -5_000, connected: false, percent: 18, load: 5_000, adapterIn: 0), true),
+func picker(_ zone: ClockZone, _ query: String, width: CGFloat) -> AnyView {
+    let catalog = ClockZoneCatalog(at: afternoon), all = catalog.search(query)
+    // Unscrolled, the list starts at its west end; show it from Honolulu on.
+    let from = query.isEmpty ? all.firstIndex { $0.zone.identifier == "Pacific/Honolulu" } ?? 0 : 0
+    return AnyView(ZonePickerContent(
+        now: afternoon, zone: zone, system: losAngeles, width: width, results: Array(all[from...].prefix(8)), showsFollowSystem: query.isEmpty,
+        field: Text(query.isEmpty ? "搜索城市" : query).font(.system(size: 10.5)).opacity(query.isEmpty ? 0.6 : 1)
+            .frame(maxWidth: .infinity, alignment: .leading),
+        scrolls: false).modifier(CardShape()))
+}
+
+func clock(_ now: Date, _ zone: ClockZone = .system) -> ClockGauge { ClockGauge(now: now, zone: zone, system: losAngeles) }
+func fixed(_ id: String) -> ClockZone { .fixed(TimeZone(identifier: id)!) }
+
+typealias Cell = (name: String, view: AnyView)
+
+let opened = use(14, [(xcode, 5.2), (chrome, 3.1), (figma, 2.4)])
+let batteries: [(String, BatteryStatus)] = [("用电池", onBattery), ("充电", charging), ("电量不足", lowBattery), ("供电不足", undersupplied), ("接着电源", full)]
+let clocks: [(String, ClockGauge)] = [
+    ("白天", here), ("夜里", clock(night)), ("别的城市", clock(afternoon, fixed("Asia/Tokyo"))), ("没有城市", clock(afternoon, fixed("GMT"))),
+    ("极夜", clock(at("2026-12-21T11:00:00Z"), fixed("Arctic/Longyearbyen"))), ("极昼", clock(at("2026-06-21T11:00:00Z"), fixed("Arctic/Longyearbyen"))),
+    ("南半球，长名字", clock(afternoon, fixed("America/Argentina/Buenos_Aires"))),
+]
+let quotas: [(String, QuotaBoard)] = [
+    ("都够用", board(enough)), ("一家用得比时间快", board(fast)), ("一家用完", board(usedUp)), ("读数旧了", board(old)), ("一家没登录", board(signedOut)),
+    ("都没读到", board([:])), ("只有两家", board(enough, [.claude, .codex])), ("只有一家", board(enough, [.claude])),
 ]
 
-let size = Card.size
-var cells: [AnyView] = []
-for item in cases {
-    let reading = BatteryReading.parse(item.1)!
-    let status = BatteryStatus(reading: reading, averagedBatteryWatts: reading.batteryWatts,
-                               averagedLoad: reading.systemLoadWatts, averagedAdapter: reading.adapterInWatts,
-                               lowPowerMode: item.2)
-    cells.append(AnyView(VStack(alignment: .leading, spacing: 8) {
-        Text(item.0).font(.system(size: 11)).foregroundStyle(.white.opacity(0.3))
-        BatteryPanelContent(status: status)
-            .clipShape(RoundedRectangle(cornerRadius: Card.cornerRadius, style: .continuous))
-    }
-    .padding(20)))
+/// The middle, then the left and the right seat.
+func states<State>(_ states: [(String, State)], _ module: Module, _ panel: (State, [Module], Module) -> AnyView) -> [[Cell]] {
+    let left: [Module] = module == .battery ? three : [module, .battery], right: [Module] = module == .quota ? three : [.quota, module]
+    let front: Module = module == .battery ? .quota : .battery, back: Module = module == .quota ? .battery : .quota
+    return [states.map { ($0.0, panel($0.1, [module], module)) }, states.map { ("左 · " + $0.0, panel($0.1, left, front)) },
+            states.map { ("右 · " + $0.0, panel($0.1, right, back)) }]
 }
-MainActor.assumeIsolated {
-    let grid = VStack(spacing: 0) {
-        ForEach(0..<2, id: \.self) { row in
-            HStack(spacing: 0) { ForEach(0..<4, id: \.self) { cells[row * 4 + $0] } }
-        }
-    }
-    .background(Color(red: 0.07, green: 0.075, blue: 0.09))
-    let renderer = ImageRenderer(content: grid)
+
+/// One pulse at six moments.
+func film(_ name: String, _ panel: (Double) -> AnyView) -> [Cell] {
+    [0.2, 0.5, 0.8, 1.1, 1.4, 1.7].map { (moment: Double) in ("\(name) \(moment) 秒", panel(moment)) }
+}
+
+let sheets: [(String, [[Cell]])] = [
+    ("panel", [[("打开时：时钟在中间", panel())], [("电池在中间", panel(focus: .battery))], [("额度在中间", panel(focus: .quota))]]),
+    ("panel-battery", states(batteries, .battery) { status, modules, focus in panel(modules, focus: focus, status) }),
+    ("panel-clock", states(clocks, .clock) { clock, modules, focus in panel(modules, focus: focus, clock: clock) }),
+    ("panel-quota", states(quotas, .quota) { board, modules, focus in panel(modules, focus: focus, quota: board) }),
+    ("panel-open", [
+        [("某家的各个窗口", panel(focus: .quota, drill: .parts(.claude), quota: board(windows))), ("五个窗口", panel(focus: .quota, drill: .parts(.claude), quota: board(manyWindows)))],
+        [("谁在用电", panel(focus: .battery, drill: .use, onBattery, use: opened)),
+         ("谁在用电，接着电", panel(focus: .battery, drill: .use, undersupplied, use: use(52, [(xcode, 31), (chrome, 0.4), (figma, 0.1)])))],
+        [("还没量到", panel(focus: .battery, drill: .use, charging, use: use(17, []))),
+         ("应用都很省", panel(focus: .battery, drill: .use, onBattery, use: use(14, [(xcode, 0.3), (chrome, 0.2), (figma, 0.1)])))],
+        [("选时区", picker(.system, "", width: 440)), ("搜「东京」", picker(fixed("Asia/Tokyo"), "东京", width: 440))],
+        [("只开两项", panel([.clock, .battery])), ("点了小圈", panel([.clock, .battery], focus: .clock))],
+        [("额度＋时钟", panel([.quota, .clock])), ("额度＋电池", panel([.quota, .battery]))],
+        [("只开时钟", panel([.clock])), ("只开电池", panel([.battery])), ("只开额度", panel([.quota]))],
+    ]),
+    ("panel-pulse", [
+        film("充电") { panel([.battery], charging, moment: $0) },
+        film("用电池") { panel([.battery], onBattery, moment: $0) },
+        film("谁在用电") { panel([.battery], drill: .use, onBattery, use: opened, moment: $0) },
+    ]),
+]
+
+func write(_ view: some View, _ name: String) {
+    let renderer = ImageRenderer(content: view)
     renderer.scale = 2
-    let cg = renderer.cgImage!
-    let out = URL(fileURLWithPath: CommandLine.arguments[1])
-    try! NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])!.write(to: out)
-    print(out.path)
-
-    // The pulse across one run, plugged in and full (14W in, 13W used), then charging.
-    func status(_ p: [String: Any]) -> BatteryStatus {
-        let r = BatteryReading.parse(p)!
-        return BatteryStatus(reading: r, averagedBatteryWatts: r.batteryWatts, averagedLoad: r.systemLoadWatts,
-                             averagedAdapter: r.adapterInWatts, lowPowerMode: false)
-    }
-    let full = status(props(power: 0, connected: true, percent: 100, load: 13_000, adapterIn: 14_000, full: true))
-    let charging = status(props(power: 16_000, connected: true, percent: 21, load: 17_000, adapterIn: 33_000, toFull: 312))
-    let onBattery = status(props(power: -9_000, connected: false, percent: 63, load: 9_000, adapterIn: 0))
-    let moments = [0.35, 0.6, 0.8, 1.0, 1.25, 1.5]
-    let film = VStack(spacing: 0) {
-        ForEach(Array([full, charging, onBattery].enumerated()), id: \.offset) { _, s in
-            HStack(spacing: 0) {
-                ForEach(moments, id: \.self) { t in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(String(format: "%.2fs", t)).font(.system(size: 11)).foregroundStyle(.white.opacity(0.3))
-                        BatteryPanelContent(status: s, moment: t)
-                            .clipShape(RoundedRectangle(cornerRadius: Card.cornerRadius, style: .continuous))
-                    }
-                    .padding(20)
-                }
-            }
-        }
-    }
-    .background(Color(red: 0.07, green: 0.075, blue: 0.09))
-    let filmRenderer = ImageRenderer(content: film)
-    filmRenderer.scale = 1
-    let filmOut = URL(fileURLWithPath: CommandLine.arguments[2])
-    try! NSBitmapImageRep(cgImage: filmRenderer.cgImage!).representation(using: .png, properties: [:])!.write(to: filmOut)
-    print(filmOut.path)
-
-    // The ring turned to where the power goes, with apps' CPU power as measured on a real Mac: the
-    // turn on a quiet Mac on battery, then charging, a compile, before any app is measured, and
-    // with the apps above the Mac's total.
-    let terminal = AppGroup.app("/System/Applications/Utilities/Terminal.app")
-    let music = AppGroup.app("/System/Applications/Music.app")
-    let photos = AppGroup.app("/System/Applications/Photos.app")
-    let quiet: [(group: AppGroup, watts: Double)] = [(terminal, 0.34), (music, 0.07), (.system, 0.06), (photos, 0.05)]
-    let busy = status(props(power: -11_000, connected: false, percent: 63, load: 11_000, adapterIn: 0))
-    let heavy = status(props(power: -9_000, connected: true, percent: 41, load: 42_000, adapterIn: 33_000))
-    let light = status(props(power: -5_000, connected: false, percent: 63, load: 5_000, adapterIn: 0))
-    func ring(_ s: BatteryStatus, _ apps: [(group: AppGroup, watts: Double)]) -> UseRing {
-        UseRing(load: s.loadWatts!, apps: apps, ticks: BatteryDial.marks)
-    }
-    let uses: [(String, BatteryStatus, UseRing, Double)] = [
-        ("0.25", busy, ring(busy, quiet), 0.25),
-        ("0.5", busy, ring(busy, quiet), 0.5),
-        ("0.75", busy, ring(busy, quiet), 0.75),
-        ("用电池", busy, ring(busy, quiet), 1),
-        ("充电", charging, ring(charging, quiet), 1),
-        ("编译", heavy, ring(heavy, [(terminal, 27.4), (.system, 1.7), (music, 0.18), (photos, 0.14)]), 1),
-        ("还没测到", onBattery, ring(onBattery, []), 1),
-        ("超过总数", light, ring(light, [(terminal, 4), (music, 2)]), 1),
-    ]
-    let useGrid = VStack(spacing: 0) {
-        ForEach(0..<2, id: \.self) { row in
-            HStack(spacing: 0) {
-                ForEach(0..<4, id: \.self) { column in
-                    let item = uses[row * 4 + column]
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(item.0).font(.system(size: 11)).foregroundStyle(.white.opacity(0.3))
-                        BatteryPanelContent(status: item.1, use: item.2, useShown: item.3)
-                            .clipShape(RoundedRectangle(cornerRadius: Card.cornerRadius, style: .continuous))
-                    }
-                    .padding(20)
-                }
-            }
-        }
-    }
-    .background(Color(red: 0.07, green: 0.075, blue: 0.09))
-    let useRenderer = ImageRenderer(content: useGrid)
-    useRenderer.scale = 2
-    // App icons make the renderer go to extended range; the sheet is plain sRGB.
-    let useRep = NSBitmapImageRep(cgImage: useRenderer.cgImage!).converting(to: .sRGB, renderingIntent: .default)!
-    let useOut = URL(fileURLWithPath: CommandLine.arguments[3])
-    try! useRep.representation(using: .png, properties: [:])!.write(to: useOut)
-    print(useOut.path)
+    let out = CommandLine.arguments[1] + "/\(name).png"
+    let rep = NSBitmapImageRep(cgImage: renderer.cgImage!).converting(to: .sRGB, renderingIntent: .default)!
+    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
+    print(out)
 }
+
+for (name, rows) in sheets {
+    let sheet = HStack(alignment: .top, spacing: 0) {
+        ForEach([ColorScheme.light, .dark], id: \.self) { scheme in
+            VStack(alignment: .leading, spacing: 24) {
+                ForEach(rows.indices, id: \.self) { r in
+                    HStack(alignment: .top, spacing: 24) {
+                        ForEach(rows[r].indices, id: \.self) { i in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(rows[r][i].name).font(.system(size: 11)).foregroundStyle(.gray)
+                                rows[r][i].view
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(24)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(scheme == .light ? Color(red: 0.78, green: 0.77, blue: 0.75) : Color(red: 0.34, green: 0.34, blue: 0.36))
+            .environment(\.colorScheme, scheme)
+        }
+    }
+    write(sheet, name)
+}
+
+// The README's pictures (docs/images).
+write(panel().environment(\.colorScheme, .light), "readme-clock")
+write(panel(focus: .battery).environment(\.colorScheme, .light), "readme-battery")
+write(panel(focus: .quota).environment(\.colorScheme, .dark), "readme-quota")

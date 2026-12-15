@@ -1,18 +1,18 @@
 import Foundation
 
-/// Wording for the quota card and the accessibility label, kept free of view code so it can be tested.
+/// Wording for the quota circle and the accessibility label, kept free of view code so it can be tested.
 nonisolated enum QuotaText {
     static func percent(_ share: Double) -> String {
         "\(Int((min(1, max(0, share)) * 100).rounded()))"
     }
 
-    /// "5 小时", "每周", "每天", else the length itself.
+    /// "五小时", "每周", "每天", else the length itself.
     static func windowName(_ length: TimeInterval) -> String {
         let minutes = Int((length / 60).rounded())
         if minutes < 60 { return "\(max(1, minutes)) 分钟" }
         let hours = Int((length / 3600).rounded())
         switch hours {
-        case 5: return "5 小时"
+        case 5: return "五小时"
         case 24: return "每天"
         case 168: return "每周"
         default: return hours % 24 == 0 ? "\(hours / 24) 天" : "\(hours) 小时"

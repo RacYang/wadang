@@ -1,78 +1,58 @@
-// Renders the battery glyph for every design state onto dark and light menu bar backgrounds,
-// at 1x and 4x, so the drawing can be checked without screen capture.
+// The menu bar item in every state the design has, on a dark and a light menu bar, at 4x and 1x.
 // Build: see tools/render-icons.sh
 import AppKit
 
-func reading(percent: Int, watts: Double, connected: Bool, full: Bool = false) -> BatteryReading {
-    BatteryReading(percent: percent, batteryWatts: watts, systemLoadWatts: 30, adapterInWatts: 33,
-                   externalConnected: connected, fullyCharged: full,
-                   fullEnergyWh: 72, currentEnergyWh: 72 * Double(percent) / 100, systemMinutesToFull: nil)
+func icon(_ status: BatteryStatus? = onBattery, _ quota: QuotaBoard? = board(enough), time: String? = "15:20") -> MenuBarIcon {
+    MenuBarIcon(quota: quota.map { .init(segments: $0.segments, now: afternoon) }, time: time, battery: status.map { .init(status: $0) })
 }
 
-// Every state the icon can show.
-let states: [(String, BatteryReading, Bool)] = [
-    ("慢速充电 3W", reading(percent: 42, watts: 3, connected: true), false),
-    ("正在充电 19W", reading(percent: 42, watts: 19, connected: true), false),
-    ("快充 60W", reading(percent: 42, watts: 60, connected: true), false),
-    ("快充将满 90%", reading(percent: 90, watts: 60, connected: true), false),
-    ("供电不足 16%", reading(percent: 16, watts: -39, connected: true), false),
-    ("供电不足 85%", reading(percent: 85, watts: -10, connected: true), false),
-    ("暂停充电 80%", reading(percent: 80, watts: 0.2, connected: true), false),
-    ("充电完成", reading(percent: 100, watts: 0, connected: true, full: true), false),
-    ("电池 轻 −6W", reading(percent: 62, watts: -6, connected: false), false),
-    ("电池 重 −30W", reading(percent: 62, watts: -30, connected: false), false),
-    ("电量不足 8%", reading(percent: 8, watts: -9, connected: false), false),
-    ("省电 用电池", reading(percent: 35, watts: -8, connected: false), true),
-    ("省电 充电中", reading(percent: 42, watts: 19, connected: true), true),
+let rows: [[(String, MenuBarIcon)]] = [
+    [("用电池", icon()), ("充电", icon(charging)), ("充满", icon(full)), ("接着电，不充不放", icon(holding)),
+     ("接着电还在掉", icon(undersupplied)), ("电量不足", icon(lowBattery))],
+    [("都够用", icon()), ("一家用得比时间快", icon(onBattery, board(fast))), ("一家用完", icon(onBattery, board(usedUp))),
+     ("一家没登录", icon(onBattery, board(enough.filter { $0.key != .antigravity }))), ("都没读到", icon(onBattery, board([:]))),
+     ("只有两家", icon(onBattery, board(enough, [.claude, .codex]))), ("只有一家", icon(onBattery, board(enough, [.claude]))),
+     ("读数旧了", icon(onBattery, board(old)))],
+    [("时间＋电池", icon(onBattery, nil)), ("额度＋时间", icon(nil)), ("额度＋电池", icon(time: nil)),
+     ("只开电池", icon(onBattery, nil, time: nil)), ("只开时间", icon(nil, nil)), ("只开额度", icon(nil, time: nil))],
 ]
 
-let scale: CGFloat = 4
-let cellW: CGFloat = 150, cellH: CGFloat = 120, columns = 7
-let rows = (states.count + columns - 1) / columns
-let canvas = NSSize(width: cellW * CGFloat(columns), height: cellH * 2 * CGFloat(rows))
-let out = NSImage(size: canvas)
-out.lockFocus()
-// Paint every band first so a short last row has no bare cells.
-for band in 0..<(rows * 2) {
-    (band % 2 == 0 ? NSColor(red: 0.06, green: 0.43, blue: 0.34, alpha: 1) : NSColor(red: 0.83, green: 0.90, blue: 0.91, alpha: 1)).setFill()
-    NSRect(x: 0, y: canvas.height - CGFloat(band + 1) * cellH, width: canvas.width, height: cellH).fill()
+let scale: CGFloat = 4, cell = NSSize(width: 420, height: 170), columns = rows.map(\.count).max()!
+let size = NSSize(width: cell.width * CGFloat(columns), height: cell.height * 2 * CGFloat(rows.count))
+let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
+                           samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+let cg = NSGraphicsContext.current!.cgContext
+
+/// As the menu bar draws it: a template image in the bar's ink, any other in its own colours.
+func draw(_ icon: MenuBarIcon, scale: CGFloat, at p: NSPoint, dark: Bool) {
+    let image = icon.image(), bounds = CGRect(origin: .zero, size: image.size)
+    cg.saveGState()
+    cg.translateBy(x: p.x, y: p.y)
+    cg.scaleBy(x: scale, y: scale)
+    cg.beginTransparencyLayer(in: bounds, auxiliaryInfo: nil)
+    image.draw(in: bounds)
+    if image.isTemplate {
+        (dark ? NSColor.white : NSColor.black).set()
+        bounds.fill(using: .sourceAtop)
+    }
+    cg.endTransparencyLayer()
+    cg.restoreGState()
 }
-for (row, dark) in [true, false].enumerated() {
-    let bg = dark ? NSColor(red: 0.06, green: 0.43, blue: 0.34, alpha: 1) : NSColor(red: 0.83, green: 0.90, blue: 0.91, alpha: 1)
-    let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
-    for (i, s) in states.enumerated() {
-        let origin = NSPoint(x: CGFloat(i % columns) * cellW, y: canvas.height - CGFloat((i / columns) * 2 + row + 1) * cellH)
-        bg.setFill()
-        NSRect(origin: origin, size: NSSize(width: cellW, height: cellH)).fill()
-        let status = BatteryStatus(reading: s.1, averagedBatteryWatts: s.1.batteryWatts,
-                                   averagedLoad: 30, averagedAdapter: 33, lowPowerMode: s.2)
-        let icon = BatteryIcon(status: status).image()
-        appearance.performAsCurrentDrawingAppearance {
-            let tint: NSColor = dark ? .white : .black
-            func draw(_ size: NSSize, at p: NSPoint) {
-                let img = NSImage(size: size, flipped: false) { rect in
-                    icon.draw(in: rect)
-                    if icon.isTemplate {
-                        tint.set()
-                        rect.fill(using: .sourceAtop)
-                    }
-                    return true
-                }
-                img.draw(in: NSRect(origin: p, size: size))
-            }
-            let big = NSSize(width: BatteryIcon.size.width * scale, height: BatteryIcon.size.height * scale)
-            draw(big, at: NSPoint(x: origin.x + (cellW - big.width) / 2, y: origin.y + 50))
-            draw(BatteryIcon.size, at: NSPoint(x: origin.x + (cellW - BatteryIcon.size.width) / 2, y: origin.y + 28))
-        }
-        if row == 0 {
-            (s.0 as NSString).draw(at: NSPoint(x: origin.x + 8, y: origin.y + 6),
-                                   withAttributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.white])
+
+for (band, dark) in (0..<rows.count * 2).map({ ($0, $0 % 2 == 0) }) {
+    (dark ? NSColor(red: 0.13, green: 0.14, blue: 0.18, alpha: 1) : NSColor(red: 0.9, green: 0.9, blue: 0.92, alpha: 1)).setFill()
+    let y = size.height - CGFloat(band + 1) * cell.height
+    NSRect(x: 0, y: y, width: size.width, height: cell.height).fill()
+    NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+        for (i, (name, icon)) in rows[band / 2].enumerated() {
+            let x = CGFloat(i) * cell.width + 16
+            draw(icon, scale: scale, at: NSPoint(x: x, y: y + 64), dark: dark)
+            draw(icon, scale: 1, at: NSPoint(x: x, y: y + 34), dark: dark)
+            (name as NSString).draw(at: NSPoint(x: x, y: y + 10), withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.gray])
         }
     }
 }
-out.unlockFocus()
-
-let rep = NSBitmapImageRep(data: out.tiffRepresentation!)!
-let path = CommandLine.arguments[1]
-try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
-print(path)
+let out = CommandLine.arguments[1] + "/icons.png"
+try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
+print(out)

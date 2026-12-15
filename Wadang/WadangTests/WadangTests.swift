@@ -142,41 +142,57 @@ struct LabelTests {
 }
 
 @MainActor
-struct IconTests {
-    @Test func drainingLosesWholeRemainingCharge() {
-        let icon = BatteryIcon(status: status(sample()))
-        #expect(icon.mark == .arrowOut)
-        #expect(icon.solidWidth == 0)
-        #expect(icon.lossWidth == 3.5) // 16% of 23pt, rounded to 0.5pt
+struct ChargeTicksTests {
+    private func count(_ look: ChargeTicks.Look, _ status: BatteryStatus, of ticks: Int = 51) -> Int {
+        ChargeTicks.looks(status, count: ticks).count { $0 == look }
     }
 
-    @Test func tinyFlowStillVisible() {
-        let icon = BatteryIcon(status: status(sample(batteryPower: 1500, percent: 50)))
-        #expect(icon.mark == .arrowIn)
-        #expect(icon.gainWidth == BatteryIcon.minimumSegment)
+    @Test func litToTheChargeWithTheHalfHoursChangeApart() {
+        // 19 W into 69 Wh is 13.7% in half an hour: 42% becomes 55%.
+        let looks = ChargeTicks.looks(status(sample(batteryPower: 19000, percent: 42)), count: 51)
+        #expect(looks == (0..<51).map { $0 <= 21 ? .lit : $0 <= 27 ? .changing : .unlit })
+        // Draining, what will be gone is taken from the lit end.
+        let draining = status(sample(batteryPower: UInt64(bitPattern: -14000), connected: false, percent: 62))
+        #expect(count(.lit, draining) == 26 && count(.changing, draining) == 6)
     }
 
-    @Test func gainNeverPassesFull() {
-        let icon = BatteryIcon(status: status(sample(batteryPower: 90000, percent: 90)))
-        #expect(icon.solidWidth + icon.gainWidth <= BatteryIcon.body.width)
+    @Test func aTrickleStillChangesOneTick() {
+        let charging = ChargeTicks.looks(status(sample(batteryPower: 1500, percent: 50)), count: 11)
+        #expect(charging.firstIndex(of: .changing) == 6 && charging.count { $0 == .changing } == 1)
+        let draining = ChargeTicks.looks(status(sample(batteryPower: UInt64(bitPattern: -1500), connected: false, percent: 55)), count: 11)
+        #expect(draining.firstIndex(of: .changing) == 5 && draining.count { $0 == .changing } == 1)
+    }
+
+    @Test func nothingChangesWithoutPower() {
+        #expect(count(.changing, status(sample(batteryPower: 0, percent: 80))) == 0)
+        #expect(count(.lit, status(sample(batteryPower: 0, percent: 100))) == 51)
+        // Full and still topping up: no tick is left to light.
+        #expect(count(.changing, status(sample(batteryPower: 2000, percent: 100))) == 0)
+    }
+}
+
+@MainActor
+struct BatteryIconTests {
+    private func icon(_ props: [String: Any]) -> MenuBarIcon.Battery { .init(status: status(props)) }
+
+    @Test func onBatteryItPointsAndPluggedInItShowsThePlug() {
+        let battery = icon(sample(batteryPower: UInt64(bitPattern: -9000), connected: false, percent: 62))
+        #expect(battery.mark == .needle(0.62) && !battery.markAccent)
+        #expect(icon(sample(batteryPower: 0, percent: 80)).mark == .plug)
+    }
+
+    @Test func accentOnlyWhenItWantsALook() {
+        // Plugged in and still draining: the plug. Low: the needle and the ticks.
+        let undersupplied = icon(sample())
+        #expect(undersupplied.mark == .plug && undersupplied.markAccent && undersupplied.ticks.allSatisfy { !$0.accent })
+        let low = icon(sample(batteryPower: UInt64(bitPattern: -9000), connected: false, percent: 8))
+        #expect(low.markAccent && low.ticks[0].accent && !low.ticks[5].accent)
+        #expect(!MenuBarIcon(battery: icon(sample(batteryPower: 19000, percent: 5))).usesAccent)
+        #expect(MenuBarIcon(battery: low).usesAccent)
     }
 
     @Test func smallPowerChangesKeepTheSameIcon() {
-        let a = BatteryIcon(status: status(sample(batteryPower: 19000, percent: 42)))
-        let b = BatteryIcon(status: status(sample(batteryPower: 19200, percent: 42)))
-        #expect(a == b)
-    }
-
-    @Test func arrowsAreCentredInTheBattery() {
-        for mark in [BatteryIcon.Mark.arrowIn, .arrowOut] {
-            let xs = BatteryIcon.chevron(mark).map(\.x), ys = BatteryIcon.chevron(mark).map(\.y)
-            #expect(abs((xs.min()! + xs.max()!) / 2 - BatteryIcon.body.midX) < 1e-9)
-            #expect(abs((ys.min()! + ys.max()!) / 2 - BatteryIcon.body.midY) < 1e-9)
-        }
-    }
-
-    @Test func idleShowsPlug() {
-        #expect(BatteryIcon(status: status(sample(batteryPower: 0, percent: 80))).mark == .plug)
+        #expect(icon(sample(batteryPower: 19000, percent: 42)) == icon(sample(batteryPower: 19200, percent: 42)))
     }
 }
 

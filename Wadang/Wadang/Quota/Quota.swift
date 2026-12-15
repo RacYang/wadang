@@ -42,6 +42,9 @@ nonisolated struct QuotaWindow: Equatable, Sendable {
         return remaining < pace - 0.02
     }
 
+    /// Worth a look first: used up, or going faster than time.
+    func needsAttention(at now: Date) -> Bool { isEmpty || isBehind(at: now) }
+
     /// How much it needs watching, lower first: an empty window (nothing can be used until it
     /// refills, the longer the wait the lower) comes before all others, then left minus what should
     /// be left. Nil for a full window, which needs no watching at all.

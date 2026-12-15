@@ -68,6 +68,11 @@ nonisolated enum ClockText {
         return m == 0 ? "GMT\(sign)\(h)" : "GMT\(sign)\(h):\(String(format: "%02d", m))"
     }
 
+    /// "UTC+9", "UTC−3:30", "UTC" — the same offset as the zone list writes it.
+    static func utcOffset(_ zone: TimeZone, at date: Date = Date()) -> String {
+        offset(zone, at: date).replacingOccurrences(of: "GMT", with: "UTC").replacingOccurrences(of: "-", with: "\u{2212}")
+    }
+
     /// How far `zone` is ahead of `reference` at `date`, in minutes; negative when behind.
     static func minutesAhead(_ zone: TimeZone, of reference: TimeZone, at date: Date) -> Int {
         (zone.secondsFromGMT(for: date) - reference.secondsFromGMT(for: date)) / 60
@@ -125,9 +130,9 @@ nonisolated struct ClockZoneCatalog: Sendable {
                 let offset = ClockText.offset(zone, at: date)
                 let pinyin = Self.normalize(city.applyingTransform(.toLatin, reverse: false) ?? "")
                 let english = Self.normalize(zone.identifier.replacingOccurrences(of: "_", with: " "))
-                return Entry(zone: zone, city: city, offset: offset,
+                return Entry(zone: zone, city: city, offset: ClockText.utcOffset(zone, at: date),
                              keys: [Self.normalize(city), pinyin, pinyin.replacingOccurrences(of: " ", with: ""),
-                                    english, Self.normalize(offset)])
+                                    english, Self.normalize(offset), Self.normalize(offset).replacingOccurrences(of: "gmt", with: "utc")])
             }
             .filter { seen.insert("\($0.city)|\($0.offset)").inserted }
             .sorted {
@@ -157,7 +162,8 @@ nonisolated struct ClockZoneCatalog: Sendable {
     }
 
     private static func normalize(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        text.replacingOccurrences(of: "\u{2212}", with: "-")
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
             .replacingOccurrences(of: "/", with: " ")
             .lowercased()
     }

@@ -2,15 +2,13 @@ import Cocoa
 
 @main
 class AppDelegate: NSObject, NSApplicationDelegate {
-    private let monitor = BatteryMonitor()
+    private let battery = BatteryMonitor()
     private let appPower = AppPowerMonitor()
+    private let quota = QuotaMonitor()
     // Created at launch, after the settings have been brought over from the old sandbox container.
     private var clock: ClockModel!
     private var updater: Updater!
-    private var battery: BatteryStatusItem?
-    private var clockItem: ClockStatusItem?
-    private let quota = QuotaMonitor()
-    private var quotaItem: QuotaStatusItem?
+    private var statusItem: StatusItemController!
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         SandboxMigration.run(
@@ -18,22 +16,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             source: SandboxMigration.containerPreferences(bundleID: Bundle.main.bundleIdentifier ?? "app.racoo.Wadang"))
         clock = ClockModel()
         updater = Updater()
-        monitor.start()
+        battery.start()
         clock.start()
-        // A new item appears to the left of existing ones, so the clock starts left of the battery.
-        battery = BatteryStatusItem(monitor: monitor, appPower: appPower)
-        clockItem = ClockStatusItem(model: clock)
-        // Then the AI quota item, left of the clock.
-        quotaItem = QuotaStatusItem(monitor: quota)
+        statusItem = StatusItemController(battery: battery, appPower: appPower, clock: clock, quota: quota, updater: updater)
         quota.start()
-        AppMenu.updater = updater
         updater.start()
     }
 
-    /// Opening the app again from Finder or Launchpad with none of its items on the menu bar (all
-    /// ⌘-dragged off) brings all three back.
+    /// Opening the app again from Finder or Launchpad after its item was ⌘-dragged off the menu bar
+    /// brings it back.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        AppMenu.showAllIfNoneShown()
+        statusItem.showIfHidden()
         return false
     }
 

@@ -44,14 +44,14 @@ nonisolated enum QuotaChoice {
     }
 }
 
-/// Refreshes the providers shown every 5 minutes, at launch, on wake and when the card opens, each
+/// Refreshes the providers shown every 5 minutes, at launch, on wake and when the panel opens, each
 /// on its own so a slow one (Antigravity's CLI takes about 6 s) does not hold the others back. A
-/// provider not shown is never asked, and nothing is asked while the item is off the menu bar.
+/// provider not shown is never asked, and nothing is asked while the quota is not on the menu bar.
 @MainActor
 @Observable
 final class QuotaMonitor {
     static let interval: TimeInterval = 5 * 60
-    /// Opening the card refreshes only readings older than this.
+    /// Opening the panel refreshes only readings older than this.
     static let openGap: TimeInterval = 60
 
     private(set) var ledger = QuotaLedger()
@@ -64,7 +64,7 @@ final class QuotaMonitor {
             refresh(olderThan: Self.openGap)
         }
     }
-    /// Whether the item is on the menu bar; off it, nothing is read.
+    /// Whether the quota is on the menu bar; off it, nothing is read.
     var isActive = true {
         didSet { if isActive, !oldValue { refresh(olderThan: Self.openGap) } }
     }

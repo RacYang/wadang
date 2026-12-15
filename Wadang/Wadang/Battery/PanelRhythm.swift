@@ -1,15 +1,15 @@
 import Foundation
 
-/// How the dial moves, worked out from the power figures. The only motion is the current: one
-/// pulse that comes up the cable, sweeps the whole ring and leaves down the use line, repeating
-/// faster the more power moves. On battery the battery itself is the source, so the pulse starts
-/// in the ring. Nothing moves for decoration and nothing breathes at rest.
-/// Timing only; drawing is in BatteryPanel.swift.
+/// How the battery gauge moves, worked out from the power figures. The only motion is the current:
+/// one pulse that comes up the supply's wire, sweeps the whole scale and leaves by the use's wire,
+/// repeating faster the more power moves. On battery the battery itself is the source, so the pulse starts
+/// on the scale. Nothing moves for decoration and nothing breathes at rest.
+/// Timing only; drawing is in BatteryGauge.swift.
 nonisolated struct PanelRhythm: Equatable, Sendable {
     /// Seconds from one pulse to the next; nil when no power moves.
     var interval: Double?
-    /// Whether the pulse starts at the adapter and comes up the cable. On battery, or when the
-    /// adapter gives nothing, it starts in the ring, the battery itself.
+    /// Whether the pulse starts at the adapter and comes up the supply's wire. On battery, or when the
+    /// adapter gives nothing, it starts on the scale, the battery itself.
     var fromAdapter: Bool
 
     init(status: BatteryStatus) {
@@ -20,7 +20,7 @@ nonisolated struct PanelRhythm: Equatable, Sendable {
 
     /// Seconds a pulse takes from one end of its route to the other.
     static let travel = 1.6
-    /// Seconds a lit spot takes to fade to a third once the pulse has passed it, so the whole ring
+    /// Seconds a lit spot takes to fade to a third once the pulse has passed it, so the whole scale
     /// is still glowing as the pulse leaves it.
     static let afterglow = 0.45
 
@@ -30,7 +30,7 @@ nonisolated struct PanelRhythm: Equatable, Sendable {
     }
 
     /// Seconds into its run at which the pulse reaches `fraction` of its route. It eases in and
-    /// out, so it gathers up the cable, rushes round the ring and slows down the use line: the
+    /// out, so it gathers up the wire, rushes round the scale and slows down on the way out: the
     /// inverse of smoothstep.
     static func arrival(_ fraction: Double) -> Double {
         let x = min(1, max(0, fraction))
@@ -47,7 +47,7 @@ nonisolated struct PanelRhythm: Equatable, Sendable {
 
 /// When the pulses set off. Each pulse runs its whole route once it has left; the watts
 /// only decide when the next one leaves, counted from the last, so a change in power never moves
-/// or restarts a pulse on its way. The first leaves as soon as the card shows.
+/// or restarts a pulse on its way. The first leaves as soon as the panel shows the gauge.
 nonisolated struct PulseSchedule: Equatable, Sendable {
     /// Start times of the pulses still lit, oldest first.
     private(set) var launches: [Double] = []

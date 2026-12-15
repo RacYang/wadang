@@ -1,15 +1,14 @@
 import Foundation
 import Observation
 
-/// CPU power per app while the battery card is open. Sampling stops when the card closes, so a
-/// closed card costs nothing; on opening, the first figures come after about a second. A sample
-/// reads every process (a few milliseconds), so it runs off the main thread, away from the card's
-/// animation.
+/// CPU power per app while the battery is in the middle of the open panel. Otherwise it stops and
+/// costs nothing; once started, the first figures come after about a second. A sample reads every
+/// process (a few milliseconds), so it runs off the main thread, away from the panel's animation.
 @MainActor
 @Observable
 final class AppPowerMonitor {
     static let interval: TimeInterval = 2
-    /// Below this an app is idle for the card's purposes. Where the hardware reports no CPU
+    /// Below this an app is idle for the panel's purposes. Where the hardware reports no CPU
     /// energy every app reads zero, so nothing shows.
     nonisolated static let floor = 0.05
 
@@ -19,6 +18,8 @@ final class AppPowerMonitor {
     @ObservationIgnored private var timer: Timer?
     /// Bumped on every start and stop, so a sample still in flight from an earlier opening is dropped.
     @ObservationIgnored private var generation = 0
+
+    var isRunning: Bool { timer != nil }
 
     func start() {
         stop()
