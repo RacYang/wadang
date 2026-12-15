@@ -4,7 +4,7 @@ import SwiftUI
 /// The AI quota as a scale cut into one part per provider, clockwise Claude, Codex, Antigravity,
 /// with no hand: each part lit up to what is left of its tightest window, its figure and name by
 /// it. In the middle a gray triangle marks what would be left had it been used evenly. On a side
-/// the figures give way to one: the provider with the least left. Drilled into a provider, the same
+/// there is one provider, the one with the least left, on a `SideDial`. Drilled into a provider, the same
 /// scale is cut into that provider's windows.
 ///
 /// A part used faster than time passes, or used up, is in the accent. An old reading is gray, and
@@ -13,16 +13,14 @@ nonisolated struct QuotaGauge: Sendable {
     let segments: [QuotaBoard.Segment]
     let now: Date
 
-    /// Where the parts and their ticks fall on the scale: 10° between parts, a tick about every 4°
-    /// (5° on a side).
+    /// Where the parts and their ticks fall on the scale: 10° between parts, a tick about every 4°.
     struct Scale: Equatable, Sendable {
         static let gap = 10.0
         let count: Int
-        let seat: Seat
 
         var span: Double { (Print.sweep - Double(count - 1) * Self.gap) / Double(count) }
-        var steps: Int { Int((span / (seat == .center ? 4 : 5)).rounded()) }
-        func start(_ part: Int) -> Double { seat.start + Double(part) * (span + Self.gap) }
+        var steps: Int { Int((span / 4).rounded()) }
+        func start(_ part: Int) -> Double { Print.start + Double(part) * (span + Self.gap) }
         func middle(_ part: Int) -> Double { start(part) + span / 2 }
 
         /// How many of a part's `steps + 1` ticks are lit: none once used up, one for anything left.
@@ -45,16 +43,16 @@ nonisolated struct QuotaGauge: Sendable {
             for k in 0...scale.steps {
                 let degrees = scale.start(i) + scale.span * Double(k) / Double(scale.steps)
                 ticks.append(k < lit
-                    ? Print.Tick(degrees: degrees, from: 0.855, width: scale.seat == .center ? 1.4 : 1.2, color: color)
+                    ? Print.Tick(degrees: degrees, from: 0.855, width: 1.4, color: color)
                     : Print.Tick(degrees: degrees, from: 0.915, width: 0.6, color: palette.gray))
             }
         }
-        Print.ticks(ctx, ticks, radius: scale.seat.radius)
+        Print.ticks(ctx, ticks, radius: Seat.center.radius)
     }
 
     // MARK: in the middle
 
-    private var scale: Scale { Scale(count: segments.count, seat: .center) }
+    private var scale: Scale { Scale(count: segments.count) }
 
     /// The line at the bottom that leads back from a provider's windows; nil on the providers' face.
     func drawCenter(_ ctx: GraphicsContext, back: String?, palette: Palette) {
@@ -117,14 +115,16 @@ nonisolated struct QuotaGauge: Sendable {
     // MARK: on a side
 
     func drawSide(_ ctx: GraphicsContext, seat: Seat, palette: Palette) {
-        drawScale(ctx, Scale(count: segments.count, seat: seat), palette: palette)
         let least = segments.filter { window($0) != nil }.min { window($0)!.remaining < window($1)!.remaining }
+        let color = least.map { color($0, palette) } ?? palette.gray
         if let least, let window = window(least) {
-            Print.percent(ctx, QuotaText.percent(window.remaining), size: 20, centerX: seat.textX, baseline: 0.2,
-                          color: color(least, palette), gray: palette.gray)
+            SideDial(seat: seat, level: window.isEmpty ? nil : window.remaining, color: color).draw(ctx, palette: palette)
+            Print.percent(ctx, QuotaText.percent(window.remaining), size: SideDial.percentSize, centerX: 0, baseline: SideDial.figureBaseline,
+                          color: color, gray: palette.gray)
         } else {
-            Print.figure("–", size: 20, color: palette.gray).draw(ctx, centerX: seat.textX, baseline: 0.2)
+            SideDial(seat: seat, level: nil, color: color).draw(ctx, palette: palette)
+            Print.figure("–", size: SideDial.percentSize, color: color).draw(ctx, centerX: 0, baseline: SideDial.figureBaseline)
         }
-        Print.label(least?.name ?? "额度", size: 9, color: palette.gray).draw(ctx, centerX: seat.textX, baseline: 17)
+        Print.label(least?.name ?? "额度", size: 9, color: palette.gray).draw(ctx, centerX: 0, baseline: SideDial.nameBaseline)
     }
 }

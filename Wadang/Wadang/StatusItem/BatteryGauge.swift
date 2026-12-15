@@ -5,7 +5,7 @@ import SwiftUI
 /// drawn thin, an accent arc over the last 10%, the charge as a figure with the time left under it.
 /// In the scale's opening is the circuit: on external power a plug pushed onto the 0% end with the
 /// supply's wire, and from the 100% end the wire of what the Mac uses, each as thick as its watts
-/// and ending at their figure. On a side: the scale, the hand's tip, the charge, a plug under it.
+/// and ending at their figure. On a side: a `SideDial` of the charge, with a plug under the figure.
 ///
 /// Clicking the watts used shows where they go (`UseRing`) on the same scale.
 nonisolated struct BatteryGauge: Sendable {
@@ -21,9 +21,9 @@ nonisolated struct BatteryGauge: Sendable {
 
     // MARK: the scale
 
-    private func chargeTicks(_ seat: Seat, _ palette: Palette) -> [Print.Tick] {
+    private func chargeTicks(_ palette: Palette) -> [Print.Tick] {
         ChargeTicks.looks(status, count: Self.ticks).enumerated().map { i, look in
-            let degrees = seat.start + Print.sweep * Double(i) / Double(Self.ticks - 1), long = i % 5 == 0
+            let degrees = Print.start + Print.sweep * Double(i) / Double(Self.ticks - 1), long = i % 5 == 0
             return switch look {
             case .lit: Print.Tick(degrees: degrees, from: long ? 0.855 : 0.885, width: long ? 1.6 : 1.1, color: palette.ink)
             case .changing: Print.Tick(degrees: degrees, from: long ? 0.855 : 0.885, width: long ? 0.7 : 0.6, color: palette.ink)
@@ -32,25 +32,25 @@ nonisolated struct BatteryGauge: Sendable {
         }
     }
 
-    private func drawWarning(_ ctx: GraphicsContext, _ seat: Seat, _ palette: Palette) {
-        Print.arc(ctx, from: seat.start, to: seat.start + Print.sweep / 10, radius: 0.975 * seat.radius,
-                  width: seat == .center ? 2.2 : 2, color: palette.accent)
+    private func drawWarning(_ ctx: GraphicsContext, _ palette: Palette) {
+        Print.arc(ctx, from: Print.start, to: Print.start + Print.sweep / 10, radius: 0.975 * Seat.center.radius,
+                  width: 2.2, color: palette.accent)
     }
 
-    private func degrees(_ seat: Seat) -> Double { seat.start + Print.sweep * status.level }
+    private var degrees: Double { Print.start + Print.sweep * status.level }
 
     // MARK: in the middle
 
     func drawCharge(_ ctx: GraphicsContext, palette: Palette) {
-        Print.ticks(ctx, chargeTicks(.center, palette), radius: Seat.center.radius)
-        drawWarning(ctx, .center, palette)
+        Print.ticks(ctx, chargeTicks(palette), radius: Seat.center.radius)
+        drawWarning(ctx, palette)
         let time = BatteryText.time(status)
         // At 100% the hand comes down by the figure's right: it moves over.
         Print.percent(ctx, "\(status.percent)", size: 28, centerX: status.percent >= 100 ? -6 : 0, baseline: time == nil ? 47.2 : 43.8,
                       color: chargeColor(palette), gray: palette.gray)
         if let time { Print.label(time, size: 9, color: palette.gray).draw(ctx, centerX: 0, baseline: 58) }
         drawCircuit(ctx, .charge, palette)
-        Print.hand(ctx, degrees(.center), radius: Seat.center.radius, palette: palette)
+        Print.hand(ctx, degrees, radius: Seat.center.radius, palette: palette)
     }
 
     func drawUse(_ ctx: GraphicsContext, _ use: UseRing, palette: Palette, name: (AppGroup) -> String) {
@@ -166,12 +166,10 @@ nonisolated struct BatteryGauge: Sendable {
     // MARK: on a side
 
     func drawSide(_ ctx: GraphicsContext, seat: Seat, palette: Palette) {
-        Print.ticks(ctx, chargeTicks(seat, palette), radius: seat.radius)
-        drawWarning(ctx, seat, palette)
-        Print.percent(ctx, "\(status.percent)", size: 20, centerX: seat.textX, baseline: status.connected ? 0.2 : 9.4,
+        SideDial(seat: seat, level: status.level, color: chargeColor(palette)).draw(ctx, palette: palette)
+        Print.percent(ctx, "\(status.percent)", size: SideDial.percentSize, centerX: 0, baseline: SideDial.figureBaseline,
                       color: chargeColor(palette), gray: palette.gray)
-        if status.connected { drawSidePlug(ctx, at: CGPoint(x: seat.textX, y: 0.23 * seat.radius), supplyColor(palette)) }
-        Print.tip(ctx, degrees(seat), radius: seat.radius, palette: palette)
+        if status.connected { drawSidePlug(ctx, at: CGPoint(x: 0, y: 14), supplyColor(palette)) }
     }
 
     /// A plug lying on its side, 14.8pt with its bit of wire.
@@ -213,9 +211,9 @@ nonisolated struct BatteryGauge: Sendable {
         if supply > 0, let start = circuit.supplyStart {
             swell(from: start, to: Self.supplyEnd, width: Self.wireWidth(status.adapterWatts ?? 0), color: supplyColor(palette), start: 0)
         }
-        let ticks = face == .use ? use.map { UseScale($0).ticks(palette.ink) } ?? [] : chargeTicks(.center, palette)
+        let ticks = face == .use ? use.map { UseScale($0).ticks(palette.ink) } ?? [] : chargeTicks(palette)
         Print.ticks(ctx, ticks.compactMap { tick in
-            let g = glow(supply + plug + (tick.degrees - Seat.center.start) * along)
+            let g = glow(supply + plug + (tick.degrees - Print.start) * along)
             guard g > 0.03 else { return nil }
             var lit = tick
             lit.from = tick.from + (0.835 - tick.from) * CGFloat(g)
@@ -246,7 +244,7 @@ nonisolated struct UseScale {
         runs = use.runs
         let steps = use.runs.reduce(0) { $0 + $1.count - 1 }
         let step = steps > 0 ? (Print.sweep - Double(use.runs.count - 1) * Self.gap) / Double(steps) : 0
-        var at = Seat.center.start
+        var at = Print.start
         arcs = use.runs.map { run in
             let arc = Arc(from: at, to: at + Double(run.count - 1) * step, count: run.count)
             at = arc.to + Self.gap

@@ -7,23 +7,6 @@ nonisolated enum Seat: Hashable, Sendable {
     /// The face's radius; the rim is outside it.
     var radius: CGFloat { self == .center ? 86 : 66 }
     var rim: CGFloat { self == .center ? 3 : 2.6 }
-    /// Where the 260° scale begins, in degrees clockwise from the top. The big circle's gap is at
-    /// the bottom; a small one's faces the big circle, which covers it.
-    var start: Double {
-        switch self {
-        case .center: -130
-        case .left: 140
-        case .right: -40
-        }
-    }
-    /// A small circle's figures sit in the middle of the part left showing.
-    var textX: CGFloat {
-        switch self {
-        case .center: 0
-        case .left: -6
-        case .right: 6
-        }
-    }
 }
 
 /// How the modules shown share the panel. Three: the one in focus in the middle, the one before it
@@ -39,6 +22,8 @@ nonisolated struct Arrangement: Equatable, Sendable {
     static let height: CGFloat = 200
     /// The ring of card colour that sets the big circle off from the small ones.
     static let seam: CGFloat = 5.5
+    /// How far a small circle's centre is from the big one's.
+    static let apart: CGFloat = 132
 
     let modules: [Module]
     let focus: Module
@@ -63,12 +48,12 @@ nonisolated struct Arrangement: Equatable, Sendable {
         return modules.enumerated().map { i, module in
             switch (modules.count, i == at) {
             case (1, _): Place(module: module, seat: .center, x: 110)
-            case (2, true): Place(module: module, seat: .center, x: i == 0 ? 110 : 220)
-            case (2, false): Place(module: module, seat: i == 0 ? .left : .right, x: i == 0 ? 88 : 242)
+            case (2, true): Place(module: module, seat: .center, x: i == 0 ? 110 : 88 + Self.apart)
+            case (2, false): Place(module: module, seat: i == 0 ? .left : .right, x: i == 0 ? 88 : 110 + Self.apart)
             case (_, true): Place(module: module, seat: .center, x: 220)
             default:
                 (i + 1) % modules.count == at
-                    ? Place(module: module, seat: .left, x: 88) : Place(module: module, seat: .right, x: 352)
+                    ? Place(module: module, seat: .left, x: 220 - Self.apart) : Place(module: module, seat: .right, x: 220 + Self.apart)
             }
         }
     }

@@ -336,7 +336,7 @@ struct QuotaScaleTests {
 
     @Test func anythingLeftLightsATick() {
         #expect([0.01, 0.5, 0.995, 1].map(lit) == [1, 6, 11, 11])
-        let scale = QuotaGauge.Scale(count: 1, seat: .center)
+        let scale = QuotaGauge.Scale(count: 1)
         func ticks(_ left: Double) -> Int { scale.lit(segment(left).window!) }
         #expect(ticks(0) == 0 && ticks(0.01) == 1 && ticks(1) == scale.steps + 1)
     }
@@ -351,7 +351,7 @@ struct QuotaScaleTests {
 
     @Test func thePanelsPartsFillTheScale() {
         for count in 1...5 {
-            let scale = QuotaGauge.Scale(count: count, seat: .center)
+            let scale = QuotaGauge.Scale(count: count)
             #expect(abs(scale.start(count - 1) + scale.span - 130) < 1e-9)
             #expect((3.2...4.8).contains(scale.span / Double(scale.steps)))
         }

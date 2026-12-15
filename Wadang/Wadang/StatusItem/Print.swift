@@ -35,7 +35,8 @@ nonisolated struct Palette: Sendable {
 /// circle's centre, y down, in points; angles are degrees clockwise from the top, and radii of
 /// marks on the face are shares of the face's radius.
 nonisolated enum Print {
-    /// The scale runs 260° round from its seat's start.
+    /// The big circle's scale runs 260° round from `start`, its gap at the bottom.
+    static let start = -130.0
     static let sweep = 260.0
 
     static func point(_ degrees: Double, _ radius: CGFloat) -> CGPoint {
@@ -83,7 +84,7 @@ nonisolated enum Print {
         c.fill(p, with: .color(Color(nsColor: color)))
     }
 
-    /// The big circle's hand: a straight accent bar with a short tail, under a cap.
+    /// The hand: a straight accent bar with a short tail, under a cap.
     static func hand(_ ctx: GraphicsContext, _ degrees: Double, radius: CGFloat, palette: Palette) {
         shadowed(ctx, palette) { c in
             var bar = c
@@ -93,18 +94,6 @@ nonisolated enum Print {
             c.fill(Path(ellipseIn: CGRect(x: -cap, y: -cap, width: 2 * cap, height: 2 * cap)), with: .color(Color(nsColor: palette.ink)))
             c.fill(Path(ellipseIn: CGRect(x: -dot, y: -dot, width: 2 * dot, height: 2 * dot)), with: .color(Color(nsColor: palette.accent)))
         }
-    }
-
-    /// A small circle's hand: only its tip. Where it lies over the clock's band it is cut out of
-    /// the band in the face's colour.
-    static func tip(_ ctx: GraphicsContext, _ degrees: Double, radius: CGFloat, overBand: Bool = false, palette: Palette) {
-        func piece(_ c: GraphicsContext, _ from: CGFloat, _ to: CGFloat, _ color: NSColor) {
-            var c = c
-            c.rotate(by: .degrees(degrees))
-            c.fill(Path(CGRect(x: -1.1, y: -to * radius, width: 2.2, height: (to - from) * radius)), with: .color(Color(nsColor: color)))
-        }
-        shadowed(ctx, palette) { piece($0, 0.6, overBand ? 0.85 : 0.97, palette.ink) }
-        if overBand { piece(ctx, 0.85, 0.965, palette.face) }
     }
 
     private static func shadowed(_ ctx: GraphicsContext, _ palette: Palette, _ body: (inout GraphicsContext) -> Void) {

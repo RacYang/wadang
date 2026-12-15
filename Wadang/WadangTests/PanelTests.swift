@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import Testing
 @testable import Wadang
@@ -66,6 +66,20 @@ struct ArrangementTests {
                 }
             }
         }
+    }
+}
+
+struct SideDialTests {
+    @Test func theTwoSidesMirrorEachOtherClearOfTheBigCircle() {
+        func points(_ seat: Seat) -> [CGPoint] { SideDial.spots(seat).map { Print.point($0.degrees, 0.92 * seat.radius) } }
+        let left = points(.left), right = points(.right)
+        #expect(left.count == 38 && right.count == 38)
+        for p in left { #expect(right.contains { abs($0.x + p.x) < 1e-6 && abs($0.y - p.y) < 1e-6 }) }
+    }
+
+    @Test func itLightsFromTheBottomToTheLevel() {
+        func lit(_ level: Double?) -> Int { (0...SideDial.steps).count { SideDial(seat: .left, level: level, color: .black).isLit($0) } }
+        #expect([nil, 0, 0.52, 1].map(lit) == [0, 1, 14, 26])
     }
 }
 
