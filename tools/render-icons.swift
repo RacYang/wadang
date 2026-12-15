@@ -2,22 +2,32 @@
 // Build: see tools/render-icons.sh
 import AppKit
 
-func icon(_ status: BatteryStatus? = onBattery, _ quota: QuotaBoard? = board(enough), time: String? = "15:20") -> MenuBarIcon {
-    MenuBarIcon(quota: quota.map { .init(segments: $0.segments, now: afternoon) }, time: time, battery: status.map { .init(status: $0) })
+func icon(_ modules: [Module] = Module.allCases, _ status: BatteryStatus = onBattery, _ quota: QuotaBoard = board(enough),
+          _ load: LoadStatus? = easy, _ network: NetStatus? = surfing) -> MenuBarIcon {
+    MenuBarIcon(parts: modules.map { module in
+        switch module {
+        case .quota: .tile(.quota(quota.segments, now: afternoon))
+        case .network: .tile(.network(network))
+        case .clock: .time("14:32")
+        case .load: .tile(.load(load))
+        case .battery: .tile(.battery(status))
+        }
+    })
 }
+let all = Module.allCases
 
 let rows: [[(String, MenuBarIcon)]] = [
-    [("用电池", icon()), ("充电", icon(charging)), ("充满", icon(full)), ("接着电，不充不放", icon(holding)),
-     ("接着电还在掉", icon(undersupplied)), ("电量不足", icon(lowBattery))],
-    [("都够用", icon()), ("一家用得比时间快", icon(onBattery, board(fast))), ("一家用完", icon(onBattery, board(usedUp))),
-     ("一家没登录", icon(onBattery, board(enough.filter { $0.key != .antigravity }))), ("都没读到", icon(onBattery, board([:]))),
-     ("只有两家", icon(onBattery, board(enough, [.claude, .codex]))), ("只有一家", icon(onBattery, board(enough, [.claude]))),
-     ("读数旧了", icon(onBattery, board(old)))],
-    [("时间＋电池", icon(onBattery, nil)), ("额度＋时间", icon(nil)), ("额度＋电池", icon(time: nil)),
-     ("只开电池", icon(onBattery, nil, time: nil)), ("只开时间", icon(nil, nil)), ("只开额度", icon(nil, time: nil))],
+    [("用电池", icon()), ("充电", icon(all, charging)), ("充满", icon(all, full)), ("接着电还在掉", icon(all, undersupplied)), ("电量不足", icon(all, lowBattery))],
+    [("额度用得比时间快", icon(all, full, board(fast))), ("额度用完", icon(all, full, board(usedUp))), ("额度都没读到", icon(all, full, board([:]))),
+     ("额度读数旧了", icon(all, full, board(old))), ("都没读到", icon(all, full, board([:]), nil, nil))],
+    [("有线", icon(all, full, board(enough), easy, online(0.34, 0.01, .wired))), ("断网", icon(all, full, board(enough), easy, .offline)),
+     ("CPU 很高", icon(all, full, board(enough), load(96, 62))), ("内存吃紧", icon(all, full, board(enough), load(38, 91, short: true))),
+     ("很闲", icon(all, full, board(enough), load(2, 20), online(0, 0)))],
+    [("没有电池", icon([.quota, .network, .clock, .load])), ("三项", icon([.network, .clock, .battery])), ("没有时间", icon([.load, .battery])),
+     ("一项", icon([.battery])), ("只有时间", icon([.clock]))],
 ]
 
-let scale: CGFloat = 4, cell = NSSize(width: 420, height: 170), columns = rows.map(\.count).max()!
+let scale: CGFloat = 4, cell = NSSize(width: 480, height: 170), columns = rows.map(\.count).max()!
 let size = NSSize(width: cell.width * CGFloat(columns), height: cell.height * 2 * CGFloat(rows.count))
 let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!

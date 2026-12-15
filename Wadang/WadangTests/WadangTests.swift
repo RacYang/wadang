@@ -173,22 +173,24 @@ struct ChargeTicksTests {
 
 @MainActor
 struct BatteryIconTests {
-    private func icon(_ props: [String: Any]) -> MenuBarIcon.Battery { .init(status: status(props)) }
+    private func icon(_ props: [String: Any]) -> MenuBarIcon.Tile { .battery(status(props)) }
+    private func usesAccent(_ tile: MenuBarIcon.Tile) -> Bool { MenuBarIcon(parts: [.time("14:32"), .tile(tile)]).usesAccent }
 
-    @Test func onBatteryItPointsAndPluggedInItShowsThePlug() {
+    @Test func onBatteryItShowsABatteryAndPluggedInThePlug() {
         let battery = icon(sample(batteryPower: UInt64(bitPattern: -9000), connected: false, percent: 62))
-        #expect(battery.mark == .needle(0.62) && !battery.markAccent)
-        #expect(icon(sample(batteryPower: 0, percent: 80)).mark == .plug)
+        // 62% of twelve steps is the seventh; 9 W takes 6.5% in half an hour, under a step, so the last one lit changes.
+        #expect(battery.sign == .battery && !battery.signAccent)
+        #expect(battery.rays == (0...12).map { $0 < 7 ? .lit : $0 == 7 ? .changing : .unlit })
+        #expect(icon(sample(batteryPower: 0, percent: 80)).sign == .plug)
     }
 
     @Test func accentOnlyWhenItWantsALook() {
-        // Plugged in and still draining: the plug. Low: the needle and the ticks.
+        // Plugged in and still draining: the plug. Low: the battery and the rays.
         let undersupplied = icon(sample())
-        #expect(undersupplied.mark == .plug && undersupplied.markAccent && undersupplied.ticks.allSatisfy { !$0.accent })
+        #expect(undersupplied.sign == .plug && undersupplied.signAccent && !undersupplied.raysAccent)
         let low = icon(sample(batteryPower: UInt64(bitPattern: -9000), connected: false, percent: 8))
-        #expect(low.markAccent && low.ticks[0].accent && !low.ticks[5].accent)
-        #expect(!MenuBarIcon(battery: icon(sample(batteryPower: 19000, percent: 5))).usesAccent)
-        #expect(MenuBarIcon(battery: low).usesAccent)
+        #expect(low.signAccent && low.raysAccent && usesAccent(low))
+        #expect(!usesAccent(icon(sample(batteryPower: 19000, percent: 5))))
     }
 
     @Test func smallPowerChangesKeepTheSameIcon() {

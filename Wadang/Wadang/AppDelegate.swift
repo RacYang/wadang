@@ -3,8 +3,9 @@ import Cocoa
 @main
 class AppDelegate: NSObject, NSApplicationDelegate {
     private let battery = BatteryMonitor()
-    private let appPower = AppPowerMonitor()
     private let quota = QuotaMonitor()
+    private let load = LoadMonitor()
+    private let network = NetMonitor()
     // Created at launch, after the settings have been brought over from the old sandbox container.
     private var clock: ClockModel!
     private var updater: Updater!
@@ -18,7 +19,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         updater = Updater()
         battery.start()
         clock.start()
-        statusItem = StatusItemController(battery: battery, appPower: appPower, clock: clock, quota: quota, updater: updater)
+        statusItem = StatusItemController(battery: battery, clock: clock, quota: quota, load: load, network: network, updater: updater)
         quota.start()
         updater.start()
     }

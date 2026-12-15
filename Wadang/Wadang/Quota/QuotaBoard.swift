@@ -70,6 +70,14 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
         self.parts = parts
     }
 
+    /// The one part that stands for all where there is room for one: what most needs watching among
+    /// the readings that still hold, an old one only when there is no other. Nil when none has one.
+    static func tightest(_ segments: [Segment], at now: Date) -> Segment? {
+        let read = segments.filter { $0.window != nil }, fresh = read.filter { !$0.stale }
+        let order = QuotaWindow.needsWatching(at: now)
+        return (fresh.isEmpty ? read : fresh).min { order($0.window!.current(at: now), $1.window!.current(at: now)) }
+    }
+
     /// A part's note; an old reading says how old in place of the reset.
     static func note(_ window: QuotaWindow, stale: Bool, age: TimeInterval, now: Date) -> String {
         guard stale else { return QuotaText.note(window, now: now) }

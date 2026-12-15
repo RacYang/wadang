@@ -324,29 +324,35 @@ struct QuotaScaleTests {
         let window = left.map { QuotaWindow(length: week, remaining: $0, resetsAt: pace.map { now.addingTimeInterval($0 * week) }) }
         return .init(name: "", window: window, stale: stale, note: "")
     }
-    private func icon(_ segments: QuotaBoard.Segment...) -> [MenuBarIcon.Tick?] { MenuBarIcon.Quota(segments: segments, now: now).ticks }
-    private func lit(_ left: Double) -> Int { icon(segment(left)).count { $0 == .lit } }
+    private func icon(_ segments: QuotaBoard.Segment...) -> MenuBarIcon.Tile { .quota(segments, now: now) }
+    private func lit(_ tile: MenuBarIcon.Tile) -> Int { tile.rays.count { $0 == .lit } }
 
-    @Test func theMenuBarScaleIsSharedOut() {
-        // 11 places: three runs of 3, two of 5, one of 11, an empty place between runs.
-        #expect(icon(segment(1), segment(1), segment(1)).map { $0 == nil } == [false, false, false, true, false, false, false, true, false, false, false])
-        #expect(icon(segment(1), segment(1)).filter { $0 == nil }.count == 1)
-        #expect(icon(segment(1)).count == 11)
+    @Test func oneStandsForAllWhereThereIsRoomForOne() {
+        func tightest(_ segments: QuotaBoard.Segment...) -> Double? { QuotaBoard.tightest(segments, at: now)?.window?.remaining }
+        // Not the least left, but the furthest behind its pace; one used up comes first.
+        #expect(tightest(segment(0.3, pace: 0.1), segment(0.48, pace: 0.6), segment(nil)) == 0.48)
+        #expect(tightest(segment(0.18, pace: 0.9), segment(0, pace: 0.1)) == 0)
+        // An old reading only when there is no other.
+        #expect(tightest(segment(0.1, pace: 0.9, stale: true), segment(0.8, pace: 0.2)) == 0.8)
+        #expect(tightest(segment(0.1, pace: 0.9, stale: true), segment(nil)) == 0.1)
+        #expect(tightest(segment(nil), segment(nil)) == nil)
     }
 
     @Test func anythingLeftLightsATick() {
-        #expect([0.01, 0.5, 0.995, 1].map(lit) == [1, 6, 11, 11])
+        #expect([0.01, 0.5, 1].map { lit(icon(segment($0))) } == [1, 7, 13])
+        #expect(lit(icon(segment(0))) == 0)
         let scale = QuotaGauge.Scale(count: 1)
         func ticks(_ left: Double) -> Int { scale.lit(segment(left).window!) }
         #expect(ticks(0) == 0 && ticks(0.01) == 1 && ticks(1) == scale.steps + 1)
     }
 
     @Test func accentWhenBehindOrUsedUpAndNeverFromAnOldReading() {
-        #expect(icon(segment(0.18, pace: 0.45)).prefix(2).allSatisfy { $0 == .init(opacity: 1, accent: true) })
-        #expect(icon(segment(0, pace: 0.45)).allSatisfy { $0 == .init(opacity: 0.55, accent: true) })
-        #expect(icon(segment(0.48, pace: 0.45)).allSatisfy { $0?.accent == false })
-        #expect(icon(segment(0.18, pace: 0.45, stale: true), segment(0, pace: 0.45, stale: true)).allSatisfy { $0?.accent != true })
-        #expect(icon(segment(nil)).allSatisfy { $0 == .absent })
+        func accents(_ tile: MenuBarIcon.Tile) -> [Bool] { [tile.raysAccent, tile.signAccent] }
+        #expect(accents(icon(segment(0.18, pace: 0.45))) == [true, false])
+        #expect(accents(icon(segment(0, pace: 0.45))) == [false, true])
+        #expect(accents(icon(segment(0.48, pace: 0.45))) == [false, false])
+        #expect(accents(icon(segment(0.18, pace: 0.45, stale: true), segment(0, pace: 0.45, stale: true))) == [false, false])
+        #expect(icon(segment(nil)) == MenuBarIcon.Tile(sign: .sparkle, isFaint: true))
     }
 
     @Test func thePanelsPartsFillTheScale() {

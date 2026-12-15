@@ -5,7 +5,7 @@ import SwiftUI
 /// drawn thin, an accent arc over the last 10%, the charge as a figure with the time left under it.
 /// In the scale's opening is the circuit: on external power a plug pushed onto the 0% end with the
 /// supply's wire, and from the 100% end the wire of what the Mac uses, each as thick as its watts
-/// and ending at their figure. On a side: a `SideDial` of the charge, with a plug under the figure.
+/// and ending at their figure. On a side: a `SideDial` of the charge, with a plug or a battery at the bottom.
 ///
 /// Clicking the watts used shows where they go (`UseRing`) on the same scale.
 nonisolated struct BatteryGauge: Sendable {
@@ -46,19 +46,15 @@ nonisolated struct BatteryGauge: Sendable {
         drawWarning(ctx, palette)
         let time = BatteryText.time(status)
         // At 100% the hand comes down by the figure's right: it moves over.
-        Print.percent(ctx, "\(status.percent)", size: 28, centerX: status.percent >= 100 ? -6 : 0, baseline: time == nil ? 47.2 : 43.8,
-                      color: chargeColor(palette), gray: palette.gray)
+        Print.reading("\(status.percent)", "%", color: chargeColor(palette), gray: palette.gray)
+            .draw(ctx, centerX: status.percent >= 100 ? -6 : 0, baseline: time == nil ? 47.2 : 43.8)
         if let time { Print.label(time, size: 9, color: palette.gray).draw(ctx, centerX: 0, baseline: 58) }
         drawCircuit(ctx, .charge, palette)
         Print.hand(ctx, degrees, radius: Seat.center.radius, palette: palette)
     }
 
-    func drawUse(_ ctx: GraphicsContext, _ use: UseRing, palette: Palette, name: (AppGroup) -> String) {
-        Print.ticks(ctx, UseScale(use).ticks(palette.ink), radius: Seat.center.radius)
-        for label in UseScale(use).labels(name: name, palette) {
-            label.figure.draw(ctx, centerX: label.center.x, baseline: label.center.y + 1.2)
-            label.name.draw(ctx, centerX: label.center.x, baseline: label.center.y + 12.1)
-        }
+    func drawUse(_ ctx: GraphicsContext, _ use: AppUse, palette: Palette) {
+        UseScale(use.ring).draw(ctx, use, palette: palette)
         drawCircuit(ctx, .use, palette)
     }
 
@@ -165,20 +161,9 @@ nonisolated struct BatteryGauge: Sendable {
 
     // MARK: on a side
 
-    func drawSide(_ ctx: GraphicsContext, seat: Seat, palette: Palette) {
-        SideDial(seat: seat, level: status.level, color: chargeColor(palette)).draw(ctx, palette: palette)
-        Print.percent(ctx, "\(status.percent)", size: SideDial.percentSize, centerX: 0, baseline: SideDial.figureBaseline,
-                      color: chargeColor(palette), gray: palette.gray)
-        if status.connected { drawSidePlug(ctx, at: CGPoint(x: 0, y: 14), supplyColor(palette)) }
-    }
-
-    /// A plug lying on its side, 14.8pt with its bit of wire.
-    private func drawSidePlug(_ ctx: GraphicsContext, at c: CGPoint, _ color: NSColor) {
-        let x = c.x - 7.4
-        var plug = Path(roundedRect: CGRect(x: x + 5.8, y: c.y - 3.3, width: 5.6, height: 6.6), cornerRadius: 1.6)
-        plug.addRect(CGRect(x: x, y: c.y - 0.65, width: 5.8, height: 1.3))
-        for y in [-1.7, 1.7] { plug.addRect(CGRect(x: x + 11.4, y: c.y + y - 0.6, width: 3.4, height: 1.2)) }
-        ctx.fill(plug, with: .color(Color(nsColor: color)))
+    func side(_ palette: Palette) -> SideDial {
+        SideDial(level: status.level, color: chargeColor(palette), reading: .figure("\(status.percent)", unit: "%"),
+                 foot: status.connected ? .plug(accent: status.isUndersupplied) : .battery)
     }
 
     // MARK: the current
@@ -224,64 +209,5 @@ nonisolated struct BatteryGauge: Sendable {
         if useWire > 0, let end = circuit.useEnd {
             swell(from: Self.useStart, to: end, width: Self.wireWidth(status.loadWatts ?? 0), color: palette.ink, start: supply + plug + ring)
         }
-    }
-}
-
-/// Where the power goes, laid out on the big circle's scale: a run of ticks per app and one for the
-/// rest, 10° between runs, each with its watts and name by it.
-nonisolated struct UseScale {
-    /// `UseRing` deals out this many ticks, one of them left empty between runs.
-    static let ticks = 65
-    static let gap = 10.0
-    static let restName = "其他"
-
-    struct Arc: Equatable { let from: Double, to: Double, count: Int }
-
-    let runs: [UseRing.Run]
-    let arcs: [Arc]
-
-    init(_ use: UseRing) {
-        runs = use.runs
-        let steps = use.runs.reduce(0) { $0 + $1.count - 1 }
-        let step = steps > 0 ? (Print.sweep - Double(use.runs.count - 1) * Self.gap) / Double(steps) : 0
-        var at = Print.start
-        arcs = use.runs.map { run in
-            let arc = Arc(from: at, to: at + Double(run.count - 1) * step, count: run.count)
-            at = arc.to + Self.gap
-            return arc
-        }
-    }
-
-    func ticks(_ color: NSColor) -> [Print.Tick] {
-        arcs.flatMap { arc in
-            (0..<arc.count).map { i in
-                Print.Tick(degrees: arc.count > 1 ? arc.from + (arc.to - arc.from) * Double(i) / Double(arc.count - 1) : arc.from,
-                           from: 0.855, width: 1.4, color: color)
-            }
-        }
-    }
-
-    struct Label {
-        let center: CGPoint
-        let figure: Print.Run
-        let name: Print.Run
-    }
-
-    func labels(name: (AppGroup) -> String, _ palette: Palette) -> [Label] {
-        let parts = runs.map { run in
-            (figure: Print.figure(Self.watts(run.watts), size: 17, color: palette.ink),
-             name: Print.label(run.group.map(name) ?? Self.restName, size: 8.5, color: palette.gray, within: 42))
-        }
-        let spots = Print.labelSpots(arcs.map { ($0.from + $0.to) / 2 }, radius: 49, widths: parts.map { max($0.figure.width, $0.name.width) })
-        return zip(spots, parts).map { Label(center: $0, figure: $1.figure, name: $1.name) }
-    }
-
-    /// Whole watts from 10 up, one decimal below.
-    static func watts(_ w: Double) -> String {
-        w >= 9.95 ? "\(Int(w.rounded()))" : String(format: "%.1f", w)
-    }
-
-    static func spoken(_ use: UseRing, name: (AppGroup) -> String) -> String {
-        "用电 \(watts(use.load)) 瓦：" + use.runs.map { "\($0.group.map(name) ?? restName) \(watts($0.watts)) 瓦" }.joined(separator: "，")
     }
 }

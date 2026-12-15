@@ -3,12 +3,14 @@
 import AppKit
 import SwiftUI
 
-let three = Module.allCases
+let five = Module.allCases
 let here = ClockGauge(now: afternoon, zone: .system, system: losAngeles)
 
-func panel(_ modules: [Module] = three, focus: Module? = nil, drill: PanelState.Drill? = nil, _ status: BatteryStatus = charging,
-           use: PowerUse? = nil, clock: ClockGauge = here, quota: QuotaBoard = board(fast), moment: Double? = nil) -> AnyView {
+func panel(_ modules: [Module] = five, focus: Module? = nil, drill: PanelState.Drill? = nil, _ status: BatteryStatus = charging,
+           use: AppUse? = nil, clock: ClockGauge = here, quota: QuotaBoard = board(fast), load: LoadStatus? = easy, cpuUse: AppUse? = nil,
+           network: NetStatus? = surfing, moment: Double? = nil) -> AnyView {
     AnyView(PanelContent(arrangement: Arrangement(modules: modules, focus: focus), drill: drill, battery: BatteryGauge(status: status), use: use,
+                         load: LoadGauge(status: load), cpuUse: cpuUse, network: NetGauge(status: network),
                          clock: clock, board: quota, now: afternoon, moment: moment).modifier(CardShape()))
 }
 
@@ -40,12 +42,22 @@ let quotas: [(String, QuotaBoard)] = [
     ("都没读到", board([:])), ("只有两家", board(enough, [.claude, .codex])), ("只有一家", board(enough, [.claude])),
 ]
 
-/// The middle, then the left and the right seat.
+let loads: [(String, LoadStatus?)] = [
+    ("平时", easy), ("CPU 很高", load(96, 62)), ("内存吃紧", load(38, 91, short: true)), ("CPU 占满", load(100, 78)), ("很闲，针和读数挨着", load(22, 24)),
+    ("读不到内存", load(38, nil)), ("没读到", nil),
+]
+let networks: [(String, NetStatus?)] = [
+    ("Wi-Fi", surfing), ("有线，不到 1 MB/s", online(0.34, 0.012, .wired)), ("经代理或 VPN", online(86, 24, .wifi(bars: 3), tunneled: true)),
+    ("有线，经代理或 VPN", online(1.2, 1.1, .wired, tunneled: true)), ("没有流量，信号弱", online(0, 0, .wifi(bars: 1))), ("断网", .offline), ("没读到", nil),
+]
+
+/// The middle, then the left and the right seat, then the smallest on either side.
 func states<State>(_ states: [(String, State)], _ module: Module, _ panel: (State, [Module], Module) -> AnyView) -> [[Cell]] {
-    let left: [Module] = module == .battery ? three : [module, .battery], right: [Module] = module == .quota ? three : [.quota, module]
-    let front: Module = module == .battery ? .quota : .battery, back: Module = module == .quota ? .battery : .quota
-    return [states.map { ($0.0, panel($0.1, [module], module)) }, states.map { ("左 · " + $0.0, panel($0.1, left, front)) },
-            states.map { ("右 · " + $0.0, panel($0.1, right, back)) }]
+    let at = five.firstIndex(of: module)!
+    func focus(_ steps: Int) -> Module { five[(at + steps + 5) % 5] }
+    return [states.map { ($0.0, panel($0.1, [module], module)) },
+            states.map { ("左 · " + $0.0, panel($0.1, five, focus(1))) }, states.map { ("右 · " + $0.0, panel($0.1, five, focus(-1))) },
+            states.map { ("最左 · " + $0.0, panel($0.1, five, focus(2))) }, states.map { ("最右 · " + $0.0, panel($0.1, five, focus(-2))) }]
 }
 
 /// One pulse at six moments.
@@ -54,7 +66,10 @@ func film(_ name: String, _ panel: (Double) -> AnyView) -> [Cell] {
 }
 
 let sheets: [(String, [[Cell]])] = [
-    ("panel", [[("打开时：时钟在中间", panel())], [("电池在中间", panel(focus: .battery))], [("额度在中间", panel(focus: .quota))]]),
+    ("panel", [[("打开时：时钟在中间", panel())], [("额度在中间", panel(focus: .quota))], [("网络在中间", panel(focus: .network))],
+               [("负载在中间", panel(focus: .load))], [("电池在中间", panel(focus: .battery))]]),
+    ("panel-load", states(loads, .load) { load, modules, focus in panel(modules, focus: focus, load: load) }),
+    ("panel-network", states(networks, .network) { network, modules, focus in panel(modules, focus: focus, network: network) }),
     ("panel-battery", states(batteries, .battery) { status, modules, focus in panel(modules, focus: focus, status) }),
     ("panel-clock", states(clocks, .clock) { clock, modules, focus in panel(modules, focus: focus, clock: clock) }),
     ("panel-quota", states(quotas, .quota) { board, modules, focus in panel(modules, focus: focus, quota: board) }),
@@ -64,7 +79,10 @@ let sheets: [(String, [[Cell]])] = [
          ("谁在用电，接着电", panel(focus: .battery, drill: .use, undersupplied, use: use(52, [(xcode, 31), (chrome, 0.4), (figma, 0.1)])))],
         [("还没量到", panel(focus: .battery, drill: .use, charging, use: use(17, []))),
          ("应用都很省", panel(focus: .battery, drill: .use, onBattery, use: use(14, [(xcode, 0.3), (chrome, 0.2), (figma, 0.1)])))],
-        [("选时区", picker(.system, "", width: 440)), ("搜「东京」", picker(fixed("Asia/Tokyo"), "东京", width: 440))],
+        [("谁在占 CPU", panel(focus: .load, drill: .cpu, cpuUse: cpuUse(38, [(xcode, 1.8), (chrome, 0.9), (figma, 0.4)]))),
+         ("CPU 很闲", panel(focus: .load, drill: .cpu, load: load(3, 20), cpuUse: cpuUse(3, [(xcode, 0.1), (chrome, 0.03)])))],
+        [("选时区", picker(.system, "", width: 612)), ("搜「东京」", picker(fixed("Asia/Tokyo"), "东京", width: 612))],
+        [("四项", panel([.quota, .network, .clock, .load])), ("三项", panel([.network, .clock, .battery]))],
         [("只开两项", panel([.clock, .battery])), ("点了小圈", panel([.clock, .battery], focus: .clock))],
         [("额度＋时钟", panel([.quota, .clock])), ("额度＋电池", panel([.quota, .battery]))],
         [("只开时钟", panel([.clock])), ("只开电池", panel([.battery])), ("只开额度", panel([.quota]))],
@@ -86,7 +104,8 @@ func write(_ view: some View, _ name: String) {
 }
 
 for (name, rows) in sheets {
-    let sheet = HStack(alignment: .top, spacing: 0) {
+    // Light over dark: side by side the widest would pass what an image can hold.
+    let sheet = VStack(alignment: .leading, spacing: 0) {
         ForEach([ColorScheme.light, .dark], id: \.self) { scheme in
             VStack(alignment: .leading, spacing: 24) {
                 ForEach(rows.indices, id: \.self) { r in
@@ -101,7 +120,7 @@ for (name, rows) in sheets {
                 }
             }
             .padding(24)
-            .frame(maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(scheme == .light ? Color(red: 0.78, green: 0.77, blue: 0.75) : Color(red: 0.34, green: 0.34, blue: 0.36))
             .environment(\.colorScheme, scheme)
         }
@@ -113,3 +132,5 @@ for (name, rows) in sheets {
 write(panel().environment(\.colorScheme, .light), "readme-clock")
 write(panel(focus: .battery).environment(\.colorScheme, .light), "readme-battery")
 write(panel(focus: .quota).environment(\.colorScheme, .dark), "readme-quota")
+write(panel(focus: .network).environment(\.colorScheme, .dark), "readme-network")
+write(panel(focus: .load).environment(\.colorScheme, .light), "readme-load")

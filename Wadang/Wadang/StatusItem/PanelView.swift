@@ -7,12 +7,14 @@ import SwiftUI
 final class PanelState {
     /// Something clicked open in the middle circle, or the zone list over the whole panel.
     enum Drill: Equatable {
+        /// Where the power goes, and who is using the CPU.
         case use
+        case cpu
         case parts(QuotaProvider)
         case zones
     }
 
-    /// On screen: what moves or samples stops when it goes away.
+    /// On screen: what draws, moves or samples stops when it goes away.
     var isShown = false
     /// The module brought to the middle; nil where the panel opens.
     private(set) var focus: Module?
@@ -34,36 +36,50 @@ struct PanelView: View {
     let modules: [Module]
     let state: PanelState
     let battery: BatteryMonitor
-    let appPower: AppPowerMonitor
+    let appPower: AppUseMonitor
+    let appCPU: AppUseMonitor
     let clock: ClockModel
     let quota: QuotaMonitor
+    let load: LoadMonitor
+    let network: NetMonitor
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if state.drill == .zones {
+        if !state.isShown {
+            // The bare card: SwiftUI goes on laying out and drawing a window that is not on screen,
+            // so bound to the models it would print every circle again at each reading.
+            Color(nsColor: Palette.of(scheme).card)
+                .frame(width: Arrangement(modules: modules).width, height: Arrangement.height)
+        } else if state.drill == .zones {
             ZonePicker(clock: clock, width: Arrangement(modules: modules).width) { _ = state.back() }
         } else {
             // What is left of a quota moves with time, so it is worked out again every half minute.
-            TimelineView(.animation(minimumInterval: 30, paused: !state.isShown)) { _ in
-                // The clock itself, not the timeline's date: that one is old for a moment after a pause.
+            TimelineView(.animation(minimumInterval: 30)) { _ in
                 let now = Date.now
                 PanelContent(
                     arrangement: Arrangement(modules: modules, focus: state.focus), drill: state.drill,
-                    battery: battery.status.map(BatteryGauge.init), use: use,
+                    battery: battery.status.map(BatteryGauge.init), use: use, load: LoadGauge(status: load.status), cpuUse: cpuUse,
+                    network: NetGauge(status: network.status),
                     clock: ClockGauge(now: clock.now, zone: clock.zone),
                     board: QuotaBoard(readings: quota.ledger.readings, now: now, providers: quota.providers), now: now,
-                    animates: state.isShown && !reduceMotion, act: act)
+                    animates: !reduceMotion, act: act)
             }
         }
     }
 
-    private var use: PowerUse? {
-        battery.status?.loadWatts.map { load in
-            let ring = UseRing(load: load, apps: appPower.apps, ticks: UseScale.ticks)
-            return PowerUse(ring: ring, names: Dictionary(ring.runs.compactMap { run in run.group.map { ($0, AppLabel.name($0)) } },
-                                                          uniquingKeysWith: { a, _ in a }))
-        }
+    private var use: AppUse? {
+        battery.status?.loadWatts.map { named(.watts, UseRing(load: $0, apps: appPower.apps, ticks: UseScale.ticks)) }
+    }
+
+    private var cpuUse: AppUse? {
+        load.status.map { named(.percent, AppUse.cpuRing(percent: $0.cpu, apps: appCPU.apps, cores: ProcessInfo.processInfo.activeProcessorCount)) }
+    }
+
+    private func named(_ measure: AppUse.Measure, _ ring: UseRing) -> AppUse {
+        AppUse(measure: measure, ring: ring, names: Dictionary(ring.runs.compactMap { run in run.group.map { ($0, AppLabel.name($0)) } },
+                                                               uniquingKeysWith: { a, _ in a }))
     }
 
     private func act(_ action: PanelContent.Action) {
@@ -75,13 +91,6 @@ struct PanelView: View {
         case .back: withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { _ = state.back() }
         }
     }
-}
-
-/// Where the power goes, with the apps' names.
-nonisolated struct PowerUse: Sendable {
-    let ring: UseRing
-    let names: [AppGroup: String]
-    func name(_ group: AppGroup) -> String { names[group] ?? "" }
 }
 
 /// The panel drawn from a snapshot, so every state can be rendered without live data: one circle
@@ -96,7 +105,10 @@ struct PanelContent: View {
     let arrangement: Arrangement
     var drill: PanelState.Drill? = nil
     let battery: BatteryGauge?
-    var use: PowerUse? = nil
+    var use: AppUse? = nil
+    let load: LoadGauge
+    var cpuUse: AppUse? = nil
+    let network: NetGauge
     let clock: ClockGauge
     let board: QuotaBoard
     let now: Date
@@ -115,7 +127,7 @@ struct PanelContent: View {
             ForEach(arrangement.places, id: \.module) { place in
                 circle(place, palette)
                     .position(x: place.x, y: Arrangement.height / 2)
-                    .zIndex(place.seat == .center ? 1 : 0)
+                    .zIndex(Double(place.seat.depth))
             }
         }
         .frame(width: arrangement.width, height: Arrangement.height)
@@ -124,23 +136,23 @@ struct PanelContent: View {
     /// One module's circle: the seam, the rim, the face and what is printed on it. Changing seats
     /// the circle itself moves and grows while one print fades into the other.
     private func circle(_ place: Arrangement.Place, _ palette: Palette) -> some View {
-        let r = place.seat.radius, rim = r + place.seat.rim, inFront = place.seat == .center
+        let r = place.seat.radius, rim = r + place.seat.rim, seam = r + place.seat.seam
         return ZStack {
             Circle().fill(Color(nsColor: palette.card))
-                .frame(width: 2 * (r + Arrangement.seam), height: 2 * (r + Arrangement.seam))
-                .opacity(inFront ? 1 : 0)
+                .frame(width: 2 * seam, height: 2 * seam)
+                .opacity(place.seat.depth > 0 ? 1 : 0)
             Circle().fill(Color(nsColor: palette.ink))
                 .frame(width: 2 * rim, height: 2 * rim)
                 .shadow(color: .black.opacity(palette.shadow), radius: 4, y: 3)
                 .shadow(color: .black.opacity(palette.shadow), radius: 0.5, y: 0.5)
             Circle().fill(Color(nsColor: palette.face)).frame(width: 2 * r, height: 2 * r)
-            if inFront {
+            if place.seat == .center {
                 center(place.module, palette)
                     .transition(.opacity.combined(with: .scale(scale: Seat.left.radius / Seat.center.radius)))
             } else {
                 side(place, palette)
                     .id(place.seat)
-                    .transition(.opacity.combined(with: .scale(scale: Seat.center.radius / Seat.left.radius)))
+                    .transition(.opacity.combined(with: .scale(scale: place.seat.front!.radius / r)))
             }
         }
         .frame(width: 2 * rim, height: 2 * rim)
@@ -161,27 +173,32 @@ struct PanelContent: View {
 
     private func side(_ place: Arrangement.Place, _ palette: Palette) -> some View {
         Button { act(.bring(place.module)) } label: {
-            canvas(place.seat) { ctx in
-                switch place.module {
-                case .battery: battery?.drawSide(ctx, seat: place.seat, palette: palette)
-                case .clock: clock.drawSide(ctx, seat: place.seat, palette: palette)
-                case .quota: QuotaGauge(segments: board.segments, now: now).drawSide(ctx, seat: place.seat, palette: palette)
-                }
-            }
-            .contentShape(Crescent(away: arrangement.center.x - place.x))
+            canvas(place.seat) { face(place.module, palette)?.draw($0, seat: place.seat, palette: palette) }
+            .contentShape(Crescent(seat: place.seat))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken(place.module))
     }
 
-    /// The part of a small circle the big one leaves showing.
+    private func face(_ module: Module, _ palette: Palette) -> SideDial? {
+        switch module {
+        case .quota: QuotaGauge(segments: board.segments, now: now).side(palette)
+        case .network: network.side(palette)
+        case .clock: clock.side(palette)
+        case .load: load.side(palette)
+        case .battery: battery?.side(palette)
+        }
+    }
+
+    /// The part of a small circle the one in front leaves showing.
     private nonisolated struct Crescent: Shape {
-        let away: CGFloat
+        let seat: Seat
 
         func path(in rect: CGRect) -> Path {
-            let big = Seat.center.radius + Arrangement.seam
-            let front = Path(ellipseIn: CGRect(x: rect.midX + away - big, y: rect.midY - big, width: 2 * big, height: 2 * big))
-            return Path(ellipseIn: rect).subtracting(front)
+            guard let front = seat.front else { return Path(ellipseIn: rect) }
+            let r = front.radius + front.seam
+            return Path(ellipseIn: rect)
+                .subtracting(Path(ellipseIn: CGRect(x: rect.midX + seat.frontOffset - r, y: rect.midY - r, width: 2 * r, height: 2 * r)))
         }
     }
 
@@ -193,7 +210,27 @@ struct PanelContent: View {
         case .battery: if let battery { batteryCenter(battery, palette) }
         case .clock: clockCenter(palette)
         case .quota: quotaCenter(palette)
+        case .load: loadCenter(palette)
+        case .network:
+            canvas(.center) { network.drawCenter($0, palette: palette) }
+                .accessibilityElement()
+                .accessibilityLabel(spoken(.network))
         }
+    }
+
+    private func loadCenter(_ palette: Palette) -> some View {
+        let shownUse = drill == .cpu ? cpuUse : nil
+        return ZStack {
+            if let shownUse {
+                canvas(.center) { load.drawUse($0, shownUse, palette: palette) }.transition(.opacity)
+                target(LoadGauge.nameFrame(.back), "返回负载", .back)
+            } else {
+                canvas(.center) { load.drawCenter($0, palette: palette) }.transition(.opacity)
+                if cpuUse != nil { target(LoadGauge.nameFrame(.forward), "各应用占用的 CPU", .open(.cpu)) }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(shownUse?.spoken ?? spoken(.load))
     }
 
     private func batteryCenter(_ gauge: BatteryGauge, _ palette: Palette) -> some View {
@@ -201,7 +238,7 @@ struct PanelContent: View {
         return ZStack {
             ZStack {
                 if let shownUse {
-                    canvas(.center) { gauge.drawUse($0, shownUse.ring, palette: palette, name: shownUse.name) }.transition(.opacity)
+                    canvas(.center) { gauge.drawUse($0, shownUse, palette: palette) }.transition(.opacity)
                 } else {
                     canvas(.center) { gauge.drawCharge($0, palette: palette) }.transition(.opacity)
                 }
@@ -212,7 +249,7 @@ struct PanelContent: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(shownUse.map { UseScale.spoken($0.ring, name: $0.name) } ?? spoken(.battery))
+        .accessibilityLabel(shownUse?.spoken ?? spoken(.battery))
     }
 
     private func clockCenter(_ palette: Palette) -> some View {
@@ -262,6 +299,8 @@ struct PanelContent: View {
         switch module {
         case .battery: battery.map { BatteryText.accessibility($0.status) } ?? ""
         case .clock: "\(clock.city) \(clock.time)"
+        case .load: LoadText.accessibility(load.status)
+        case .network: NetText.accessibility(network.status, withRoute: true)
         case .quota: QuotaText.accessibility(board.segments)
         }
     }

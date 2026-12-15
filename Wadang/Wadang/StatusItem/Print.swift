@@ -177,13 +177,123 @@ nonisolated enum Print {
         return run
     }
 
-    /// A figure and its percent sign, the pair centred on `centerX`.
-    static func percent(_ ctx: GraphicsContext, _ s: String, size: CGFloat, centerX: CGFloat, baseline: CGFloat, color: NSColor, gray: NSColor) {
-        let number = figure(s, size: size, color: color)
-        let sign = Run("%", .systemFont(ofSize: size >= 28 ? 10.5 : 8.5), color: gray)
-        let gap: CGFloat = 2.3, left = centerX - (number.width + gap + sign.width) / 2
-        number.draw(ctx, x: left, baseline: baseline)
-        sign.draw(ctx, x: left + number.width + gap, baseline: baseline)
+    /// A figure with its small unit after it.
+    struct Reading {
+        let number: Run
+        let unit: Run?
+        let gap: CGFloat
+        var width: CGFloat { number.width + (unit.map { gap + $0.width } ?? 0) }
+
+        /// Draws it with its left end at `x` on `baseline`.
+        func draw(_ ctx: GraphicsContext, x: CGFloat, baseline: CGFloat) {
+            number.draw(ctx, x: x, baseline: baseline)
+            unit?.draw(ctx, x: x + number.width + gap, baseline: baseline)
+        }
+
+        func draw(_ ctx: GraphicsContext, centerX: CGFloat, baseline: CGFloat) {
+            draw(ctx, x: centerX - width / 2, baseline: baseline)
+        }
+    }
+
+    /// The big circle's main figure, 28.
+    static func reading(_ number: String, _ unit: String?, color: NSColor, gray: NSColor) -> Reading {
+        Reading(number: figure(number, size: 28, color: color), unit: unit.map { Run($0, .systemFont(ofSize: 10.5), color: gray) }, gap: 2.3)
+    }
+
+    /// A second figure beside it, 10.5.
+    static func smallReading(_ number: String, _ unit: String, color: NSColor, gray: NSColor) -> Reading {
+        Reading(number: Run(number, .systemFont(ofSize: 10.5, weight: .medium), kern: -0.105, color: color),
+                unit: Run(unit, .systemFont(ofSize: 7), color: gray), gap: 1.4)
+    }
+
+    /// A line of small text set along the ring of the scale, in its opening at the bottom: level with
+    /// the ticks, upright, reading left to right.
+    struct RingLabel {
+        static let radius: CGFloat = 0.905
+        private let letters: [Run]
+        private let kern: CGFloat
+        private let baseline: CGFloat
+        private let faceRadius: CGFloat
+        let width: CGFloat
+        /// Clockwise from the bottom to the line's middle.
+        let shift: Double
+
+        /// Latin in medium, set open; Chinese in regular.
+        init(_ s: String, size: CGFloat, color: NSColor, faceRadius: CGFloat, shift: Double = 0) {
+            let chinese = s.unicodeScalars.contains { $0.value >= 0x2E80 }
+            let font = NSFont.systemFont(ofSize: size, weight: chinese ? .regular : .medium)
+            letters = s.map { Run(String($0), font, color: color) }
+            kern = (chinese ? 0.03 : 0.1) * size
+            // The letters' middle is on the ring, not their feet.
+            baseline = Self.radius * faceRadius + (chinese ? 0.38 : 0.3525) * size
+            width = letters.reduce(0) { $0 + $1.width } + kern * CGFloat(max(0, letters.count - 1))
+            (self.faceRadius, self.shift) = (faceRadius, shift)
+        }
+
+        /// The same, cut short with an ellipsis where it would pass `width`.
+        init(_ s: String, size: CGFloat, color: NSColor, faceRadius: CGFloat, within width: CGFloat) {
+            var label = RingLabel(s, size: size, color: color, faceRadius: faceRadius), kept = s
+            while label.width > width, kept.count > 1 {
+                kept.removeLast()
+                label = RingLabel(kept.trimmingCharacters(in: .whitespaces) + "…", size: size, color: color, faceRadius: faceRadius)
+            }
+            self = label
+        }
+
+        func shifted(_ degrees: Double) -> RingLabel { RingLabel(self, shift: degrees) }
+        private init(_ other: RingLabel, shift: Double) {
+            (letters, kern, baseline, faceRadius, width) = (other.letters, other.kern, other.baseline, other.faceRadius, other.width)
+            self.shift = shift
+        }
+
+        /// How much of the ring it takes, in degrees.
+        var span: Double { Double(width / baseline) * 180 / .pi }
+        /// Its ends, with `margin` degrees more, as angles on the circle.
+        func left(_ margin: Double = 0) -> Double { 180 + shift + span / 2 + margin }
+        func right(_ margin: Double = 0) -> Double { 180 + shift - span / 2 - margin }
+
+        func draw(_ ctx: GraphicsContext) {
+            var x: CGFloat = 0
+            for letter in letters {
+                var c = ctx
+                c.rotate(by: .degrees(shift + span / 2 - Double((x + letter.width / 2) / baseline) * 180 / .pi))
+                letter.draw(c, centerX: 0, baseline: baseline)
+                x += letter.width + kern
+            }
+        }
+
+        /// The box round it and `margin` degrees more at either end.
+        func frame(left: Double = 0, right: Double = 0) -> CGRect {
+            let a = Print.point(self.left(left), RingLabel.radius * faceRadius), b = Print.point(self.right(right), RingLabel.radius * faceRadius)
+            let top = min(a.y, b.y) - 6
+            return CGRect(x: a.x, y: top, width: b.x - a.x, height: baseline + 2 - top)
+        }
+    }
+
+    /// A chevron on the ring beside a label: smaller than the one beside plain text.
+    static func ringChevron(_ ctx: GraphicsContext, _ kind: Chevron, at degrees: Double, radius: CGFloat, color: NSColor) {
+        chevron(ctx, kind, at: point(degrees, RingLabel.radius * radius), size: 2.3, width: 1, color: color)
+    }
+
+    /// Where a second figure goes on a dial with a hand: by the tick at `degrees`, no lower than 78°
+    /// to a side (below that is the main figure), and where the hand at `hand` would cross a box
+    /// `size` there, moved along the ring as little as that takes.
+    static func spotClearOfHand(_ degrees: Double, hand: Double, size: CGSize) -> CGPoint {
+        let r = Seat.center.radius, lowest = 78.0
+        let start = min(max(degrees, -lowest), lowest)
+        func center(_ d: Double) -> CGPoint { point(d, 0.6 * r) }
+        func isHit(_ d: Double) -> Bool {
+            let box = CGRect(x: center(d).x - size.width / 2, y: center(d).y - size.height / 2, width: size.width, height: size.height).insetBy(dx: -4, dy: -4)
+            return stride(from: -0.2, through: 0.84, by: 0.02).contains { box.contains(point(hand, $0 * r)) }
+        }
+        let first = degrees <= hand ? -1.0 : 1.0
+        for step in stride(from: 0.0, through: 2 * lowest, by: 2) {
+            for side in [first, -first] {
+                let d = start + side * step
+                if abs(d) <= lowest, !isHit(d) { return center(d) }
+            }
+        }
+        return center(start)
     }
 
     // MARK: labels by the scale

@@ -6,13 +6,13 @@ nonisolated struct ProcessKey: Hashable, Sendable {
     let start: UInt64
 }
 
-/// Who a process's CPU energy is shown under.
+/// Who a process's use is shown under.
 nonisolated enum AppGroup: Hashable, Sendable {
     /// An app bundle, by the path of its outermost `.app`.
     case app(String)
     /// A tool outside any app and outside the system (for example a Homebrew service), by its name.
     case tool(String)
-    /// Part of macOS, not shown on its own: it falls into the rest of the Mac's power.
+    /// Part of macOS, not shown on its own: it falls into the rest of the Mac's use.
     case system
 }
 
@@ -52,11 +52,11 @@ nonisolated enum AppGrouping {
     }
 }
 
-/// CPU power per group, from the kernel's cumulative per-process CPU energy (`ri_energy_nj`),
-/// averaged over a sliding window like the battery's own figures.
-nonisolated struct AppEnergyMeter: Sendable {
+/// Use per group from the kernel's cumulative per-process counters, averaged over a sliding window
+/// like the Mac's own figures: watts from CPU energy in nanojoules, cores from CPU time in nanoseconds.
+nonisolated struct AppUseMeter: Sendable {
     let window: TimeInterval
-    private var snapshots: [(time: TimeInterval, energy: [ProcessKey: UInt64])] = []
+    private var snapshots: [(time: TimeInterval, counts: [ProcessKey: UInt64])] = []
     private var groups: [ProcessKey: AppGroup] = [:]
 
     init(window: TimeInterval = 10) {
@@ -68,14 +68,14 @@ nonisolated struct AppEnergyMeter: Sendable {
         keys.filter { groups[$0] == nil }
     }
 
-    mutating func add(energy: [ProcessKey: UInt64], groups new: [ProcessKey: AppGroup], at time: TimeInterval) {
+    mutating func add(_ counts: [ProcessKey: UInt64], groups new: [ProcessKey: AppGroup], at time: TimeInterval) {
         groups.merge(new) { _, latest in latest }
-        snapshots.append((time, energy))
+        snapshots.append((time, counts))
         // Keep the newest snapshot that is at least a window old, as the start of the window.
         while snapshots.count > 2, time - snapshots[1].time >= window {
             snapshots.removeFirst()
         }
-        let live = Set(energy.keys)
+        let live = Set(counts.keys)
         groups = groups.filter { live.contains($0.key) }
     }
 
@@ -84,21 +84,21 @@ nonisolated struct AppEnergyMeter: Sendable {
         groups.removeAll()
     }
 
-    /// Watts per group over the window, highest first; empty until there are two snapshots.
+    /// Watts or cores per group over the window, highest first; empty until there are two snapshots.
     /// A process counts from its first snapshot in the window, so one that started inside the
     /// window is not missed; one that has exited drops out. Groups under `floor` are left out.
-    func watts(floor: Double = 0) -> [(group: AppGroup, watts: Double)] {
+    func use(floor: Double = 0) -> [(group: AppGroup, amount: Double)] {
         guard let latest = snapshots.last, snapshots.count >= 2 else { return [] }
         var totals: [AppGroup: Double] = [:]
-        for (key, end) in latest.energy {
+        for (key, end) in latest.counts {
             guard let group = groups[key],
-                  let first = snapshots.dropLast().first(where: { $0.energy[key] != nil }),
-                  let start = first.energy[key], end >= start, latest.time > first.time
+                  let first = snapshots.dropLast().first(where: { $0.counts[key] != nil }),
+                  let start = first.counts[key], end >= start, latest.time > first.time
             else { continue }
             totals[group, default: 0] += Double(end - start) / 1e9 / (latest.time - first.time)
         }
         return totals.filter { $0.value >= floor }
-            .map { (group: $0.key, watts: $0.value) }
-            .sorted { $0.watts > $1.watts }
+            .map { (group: $0.key, amount: $0.value) }
+            .sorted { $0.amount > $1.amount }
     }
 }

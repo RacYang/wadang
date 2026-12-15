@@ -2,18 +2,22 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-/// The one menu bar item: the quota, the time and the battery in one picture (`MenuBarIcon`), a
+/// The one menu bar item: every module shown in one picture (`MenuBarIcon`), a
 /// click anywhere on it opens the panel right under it, a right-click (or ⌃-click) its menu.
 ///
-/// Which of the three show is the app's own setting (`ModuleChoice`). The item keeps the autosave
+/// Which of them show is the app's own setting (`ModuleChoice`). The item keeps the autosave
 /// name of the battery item it grew from, so it stands where the user put that one. ⌘-dragging it
-/// off the bar takes all three away; opening the app again brings it back.
+/// off the bar takes all of them away; opening the app again brings it back.
 @MainActor
 final class StatusItemController: NSObject {
     private let battery: BatteryMonitor
-    private let appPower: AppPowerMonitor
+    /// What each app uses of the power and of the CPU.
+    private let appPower = AppUseMonitor(.energy, floor: 0.05)
+    private let appCPU = AppUseMonitor(.cpuTime, floor: 0)
     private let clock: ClockModel
     private let quota: QuotaMonitor
+    private let load: LoadMonitor
+    private let network: NetMonitor
     private let updater: Updater
     private let defaults: UserDefaults
 
@@ -33,9 +37,10 @@ final class StatusItemController: NSObject {
     private var systemObservers: [NSObjectProtocol] = []
     private var shownObservation: NSKeyValueObservation?
 
-    init(battery: BatteryMonitor, appPower: AppPowerMonitor, clock: ClockModel, quota: QuotaMonitor, updater: Updater,
+    init(battery: BatteryMonitor, clock: ClockModel, quota: QuotaMonitor, load: LoadMonitor, network: NetMonitor, updater: Updater,
          defaults: UserDefaults = .standard) {
-        (self.battery, self.appPower, self.clock, self.quota, self.updater) = (battery, appPower, clock, quota, updater)
+        (self.battery, self.clock, self.quota, self.updater) = (battery, clock, quota, updater)
+        (self.load, self.network) = (load, network)
         self.defaults = defaults
         chosen = ModuleChoice.load(from: defaults)
         super.init()
@@ -57,7 +62,7 @@ final class StatusItemController: NSObject {
             Task { @MainActor in
                 guard let self else { return }
                 if !self.item.isVisible { self.close() }
-                self.quota.isActive = self.readsQuota
+                self.readWhatIsShown()
             }
         }
         modulesChanged()
@@ -80,11 +85,17 @@ final class StatusItemController: NSObject {
     }
 
     /// Not on the menu bar, nothing is read.
-    private var readsQuota: Bool { item.isVisible && modules.contains(.quota) }
+    private func readWhatIsShown() {
+        func reads(_ module: Module) -> Bool { item.isVisible && modules.contains(module) }
+        quota.isActive = reads(.quota)
+        load.isActive = reads(.load)
+        network.isActive = reads(.network)
+    }
 
     private func modulesChanged() {
-        quota.isActive = readsQuota
-        panel.show(PanelView(modules: modules, state: state, battery: battery, appPower: appPower, clock: clock, quota: quota))
+        readWhatIsShown()
+        panel.show(PanelView(modules: modules, state: state, battery: battery, appPower: appPower, appCPU: appCPU, clock: clock, quota: quota,
+                             load: load, network: network))
         renderIcon()
         if panel.isVisible { place() }
     }
@@ -100,6 +111,8 @@ final class StatusItemController: NSObject {
             _ = quota.ledger
             _ = quota.settledAt
             _ = quota.providers
+            _ = load.status
+            _ = network.status
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
@@ -111,21 +124,30 @@ final class StatusItemController: NSObject {
 
     private func renderIcon() {
         guard let button = item.button else { return }
-        let modules = modules, now = Date.now
-        var icon = MenuBarIcon(), spoken: [String] = []
-        if modules.contains(.quota) {
-            let board = QuotaBoard(readings: quota.ledger.readings, now: now, providers: quota.providers)
-            icon.quota = .init(segments: board.segments, now: now)
-            spoken.append(QuotaText.accessibility(board.segments))
+        let now = Date.now
+        var parts: [MenuBarIcon.Part] = [], spoken: [String] = []
+        for module in modules {
+            switch module {
+            case .quota:
+                let board = QuotaBoard(readings: quota.ledger.readings, now: now, providers: quota.providers)
+                parts.append(.tile(.quota(board.segments, now: now)))
+                spoken.append(QuotaText.accessibility(board.segments))
+            case .network:
+                parts.append(.tile(.network(network.status)))
+                spoken.append(NetText.accessibility(network.status, withRoute: false))
+            case .clock:
+                parts.append(.time(ClockText.time(clock.now, in: clock.zone.resolved())))
+                spoken.append(ClockText.accessibility(clock.now, zone: clock.zone))
+            case .load:
+                parts.append(.tile(.load(load.status)))
+                spoken.append(LoadText.accessibility(load.status))
+            case .battery:
+                guard let status = battery.status else { continue }
+                parts.append(.tile(.battery(status)))
+                spoken.append(BatteryText.accessibility(status))
+            }
         }
-        if modules.contains(.clock) {
-            icon.time = ClockText.time(clock.now, in: clock.zone.resolved())
-            spoken.append(ClockText.accessibility(clock.now, zone: clock.zone))
-        }
-        if modules.contains(.battery), let status = battery.status {
-            icon.battery = .init(status: status)
-            spoken.append(BatteryText.accessibility(status))
-        }
+        let icon = MenuBarIcon(parts: parts)
         if icon != lastIcon {
             button.image = icon.image()
             lastIcon = icon
@@ -165,6 +187,7 @@ final class StatusItemController: NSObject {
         clock.refresh()
         clock.prepareCatalog()
         quota.refresh(olderThan: QuotaMonitor.openGap)
+        network.isWatched = true
         state.isShown = true
         place()
         panel.makeKeyAndOrderFront(nil)
@@ -198,20 +221,23 @@ final class StatusItemController: NSObject {
         outsideClickMonitor = nil
         itemMoveObservers.forEach(NotificationCenter.default.removeObserver)
         itemMoveObservers = []
+        network.isWatched = false
         state.isShown = false
         // The next opening starts over, without playing the way back.
         state.reset()
     }
 
-    /// Reading what each app uses costs a little, so it runs only while the battery is in the
-    /// middle, where a click shows it.
+    /// Reading what each app uses costs a little, so it runs only while the circle where a click
+    /// shows it is in the middle: the power for the battery, the CPU for the load.
     private func watchPanel() {
-        let reads = withObservationTracking {
-            state.isShown && Arrangement(modules: modules, focus: state.focus).focus == .battery
+        let focus = withObservationTracking {
+            state.isShown ? Arrangement(modules: modules, focus: state.focus).focus : nil
         } onChange: { [weak self] in
             Task { @MainActor in self?.watchPanel() }
         }
-        if reads != appPower.isRunning { reads ? appPower.start() : appPower.stop() }
+        for (monitor, module) in [(appPower, Module.battery), (appCPU, .load)] where monitor.isRunning != (focus == module) {
+            monitor.isRunning ? monitor.stop() : monitor.start()
+        }
     }
 
     /// Top edge 6pt under the menu bar item, centred on it, kept on screen.
@@ -248,8 +274,8 @@ final class AppMenu: NSObject {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(.sectionHeader(title: "菜单栏显示"))
-        let shown = controller.modules, listed: [Module] = [.battery, .clock, .quota]
-        for module in listed where module != .battery || controller.hasBattery {
+        let shown = controller.modules
+        for module in Module.allCases where module != .battery || controller.hasBattery {
             let entry = menu.addItem(withTitle: module.title, action: #selector(toggleModule(_:)), keyEquivalent: "")
             entry.target = self
             entry.representedObject = module

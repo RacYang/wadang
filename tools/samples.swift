@@ -72,6 +72,22 @@ let xcode = AppGroup.app("/Applications/Xcode.app"), chrome = AppGroup.app("/App
 let figma = AppGroup.app("/Applications/Figma.app")
 let appNames = [xcode: "Xcode", chrome: "Chrome", figma: "Figma"]
 
-func use(_ load: Double, _ apps: [(AppGroup, Double)]) -> PowerUse {
-    PowerUse(ring: UseRing(load: load, apps: apps.map { (group: $0.0, watts: $0.1) }, ticks: UseScale.ticks), names: appNames)
+func use(_ load: Double, _ apps: [(AppGroup, Double)]) -> AppUse {
+    AppUse(measure: .watts, ring: UseRing(load: load, apps: apps.map { (group: $0.0, amount: $0.1) }, ticks: UseScale.ticks), names: appNames)
 }
+
+// MARK: load and network
+
+func load(_ cpu: Int, _ memory: Int?, short: Bool = false) -> LoadStatus { LoadStatus(cpu: cpu, memory: memory, memoryIsShort: short) }
+
+/// `cores` each app uses of ten.
+func cpuUse(_ percent: Int, _ apps: [(AppGroup, Double)]) -> AppUse {
+    AppUse(measure: .percent, ring: AppUse.cpuRing(percent: percent, apps: apps.map { (group: $0.0, amount: $0.1) }, cores: 10), names: appNames)
+}
+
+/// Megabytes a second.
+func online(_ down: Double, _ up: Double, _ kind: NetStatus.Link.Kind = .wifi(bars: 2), tunneled: Bool = false) -> NetStatus {
+    .online(.init(kind: kind, isTunneled: tunneled), down: NetSpeed(down * 1e6), up: NetSpeed(up * 1e6))
+}
+
+let easy = load(38, 62), surfing = online(12, 0.8)

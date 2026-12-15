@@ -4,7 +4,7 @@ import SwiftUI
 /// The AI quota as a scale cut into one part per provider, clockwise Claude, Codex, Antigravity,
 /// with no hand: each part lit up to what is left of its tightest window, its figure and name by
 /// it. In the middle a gray triangle marks what would be left had it been used evenly. On a side
-/// there is one provider, the one with the least left, on a `SideDial`. Drilled into a provider, the same
+/// there is one provider, the tightest, on a `SideDial`. Drilled into a provider, the same
 /// scale is cut into that provider's windows.
 ///
 /// A part used faster than time passes, or used up, is in the accent. An old reading is gray, and
@@ -114,17 +114,11 @@ nonisolated struct QuotaGauge: Sendable {
 
     // MARK: on a side
 
-    func drawSide(_ ctx: GraphicsContext, seat: Seat, palette: Palette) {
-        let least = segments.filter { window($0) != nil }.min { window($0)!.remaining < window($1)!.remaining }
-        let color = least.map { color($0, palette) } ?? palette.gray
-        if let least, let window = window(least) {
-            SideDial(seat: seat, level: window.isEmpty ? nil : window.remaining, color: color).draw(ctx, palette: palette)
-            Print.percent(ctx, QuotaText.percent(window.remaining), size: SideDial.percentSize, centerX: 0, baseline: SideDial.figureBaseline,
-                          color: color, gray: palette.gray)
-        } else {
-            SideDial(seat: seat, level: nil, color: color).draw(ctx, palette: palette)
-            Print.figure("–", size: SideDial.percentSize, color: color).draw(ctx, centerX: 0, baseline: SideDial.figureBaseline)
+    func side(_ palette: Palette) -> SideDial {
+        guard let tightest = QuotaBoard.tightest(segments, at: now), let window = window(tightest) else {
+            return SideDial(level: nil, color: palette.gray, reading: .none, foot: .name("额度"))
         }
-        Print.label(least?.name ?? "额度", size: 9, color: palette.gray).draw(ctx, centerX: 0, baseline: SideDial.nameBaseline)
+        return SideDial(level: window.isEmpty ? nil : window.remaining, color: color(tightest, palette),
+                        reading: .figure(QuotaText.percent(window.remaining), unit: "%"), foot: .name(tightest.name))
     }
 }

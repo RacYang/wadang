@@ -1,13 +1,17 @@
 import Foundation
 
-/// The three things Wadang shows, in the order they stand in the menu bar item, left to right.
+/// The things Wadang shows, in the order they stand in the menu bar item and the panel, left to
+/// right: the world outside (what is left of the quota, the network) before the clock, this Mac
+/// (its load, what is left in the battery) after it.
 nonisolated enum Module: String, CaseIterable, Sendable {
-    case quota, clock, battery
+    case quota, network, clock, load, battery
 
     var title: String {
         switch self {
         case .quota: "AI 额度"
+        case .network: "网络"
         case .clock: "时钟"
+        case .load: "负载"
         case .battery: "电池"
         }
     }
@@ -16,18 +20,26 @@ nonisolated enum Module: String, CaseIterable, Sendable {
 /// Which modules the menu bar item and the panel show, saved. At least one always stays.
 nonisolated enum ModuleChoice {
     static let defaultsKey = "menuBarModules"
+    /// The modules there were when the choice was saved. One that came later was never turned off,
+    /// so it shows.
+    static let knownKey = "menuBarModulesKnown"
+    /// What a choice saved without that list was made from (1.0.6 and before).
+    static let firstKnown: [Module] = [.quota, .clock, .battery]
 
     static func isSaved(in defaults: UserDefaults) -> Bool { defaults.object(forKey: defaultsKey) != nil }
 
-    /// The saved choice, left to right; all three when nothing (or nothing known) is saved.
+    /// The saved choice and the modules newer than it, left to right; all of them when nothing (or
+    /// nothing known) is saved.
     static func load(from defaults: UserDefaults) -> [Module] {
-        let saved = Set((defaults.stringArray(forKey: defaultsKey) ?? []).compactMap(Module.init(rawValue:)))
-        let chosen = Module.allCases.filter(saved.contains)
-        return chosen.isEmpty ? Module.allCases : chosen
+        func modules(_ key: String) -> [Module]? { defaults.stringArray(forKey: key)?.compactMap(Module.init(rawValue:)) }
+        guard let saved = modules(defaultsKey), !saved.isEmpty else { return Module.allCases }
+        let known = modules(knownKey) ?? firstKnown
+        return Module.allCases.filter { saved.contains($0) || !known.contains($0) }
     }
 
     static func save(_ modules: [Module], to defaults: UserDefaults) {
         defaults.set(modules.map(\.rawValue), forKey: defaultsKey)
+        defaults.set(Module.allCases.map(\.rawValue), forKey: knownKey)
     }
 
     /// What is really shown of `chosen`: no battery on a Mac without one. With only the battery

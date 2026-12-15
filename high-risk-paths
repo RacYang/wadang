@@ -2,6 +2,8 @@
 [review]
 # 保存与迁移：沙盒容器设置搬到普通域
 Wadang/Wadang/SandboxMigration.swift
+# 保存与迁移：显示哪几项的勾选，升级时补上新加的项
+Wadang/Wadang/StatusItem/Module.swift
 # 对外合同：GitHub 发布页接口与 v<版本> 标签、打开下载链接
 Wadang/Wadang/Update/
 # 身份：Developer ID 签名、公证与导出

@@ -1,14 +1,20 @@
 import Darwin
 import Foundation
 
-/// Reads every process's cumulative CPU energy with `proc_pid_rusage` (public, no root). Only the
-/// user's own processes can be read; root processes (WindowServer, kernel_task, system daemons)
-/// fail and are skipped, so their power stays in the rest of the Mac's. Needs the app outside the
-/// App Sandbox, which refuses `proc_pid_rusage` on any other process.
-nonisolated enum ProcessEnergyReader {
-    /// Energy in nanojoules for each readable process. `ri_energy_nj` is CPU energy only, and zero
-    /// where the hardware does not report it.
-    static func energy() -> [ProcessKey: UInt64] {
+/// Reads every process's cumulative CPU energy or CPU time with `proc_pid_rusage` (public, no root).
+/// Only the user's own processes can be read; root processes (WindowServer, kernel_task, system
+/// daemons) fail and are skipped, so their use stays in the rest of the Mac's. Needs the app outside
+/// the App Sandbox, which refuses `proc_pid_rusage` on any other process.
+nonisolated enum ProcessUseReader {
+    enum Measure: Sendable {
+        /// Nanojoules the CPU spent; zero where the hardware does not report it.
+        case energy
+        /// Nanoseconds on the CPU, all cores together.
+        case cpuTime
+    }
+
+    /// What each readable process has used since it started.
+    static func counts(_ measure: Measure) -> [ProcessKey: UInt64] {
         var result: [ProcessKey: UInt64] = [:]
         for pid in pids() {
             var info = rusage_info_v6()
@@ -18,9 +24,24 @@ nonisolated enum ProcessEnergyReader {
                 }
             }
             guard status == 0 else { continue }
-            result[ProcessKey(pid: pid, start: info.ri_proc_start_abstime)] = info.ri_energy_nj
+            result[ProcessKey(pid: pid, start: info.ri_proc_start_abstime)] = switch measure {
+            case .energy: info.ri_energy_nj
+            case .cpuTime: nanoseconds(info.ri_user_time &+ info.ri_system_time)
+            }
         }
         return result
+    }
+
+    private static let timebase: (numer: UInt64, denom: UInt64) = {
+        var base = mach_timebase_info()
+        guard mach_timebase_info(&base) == KERN_SUCCESS, base.denom > 0 else { return (1, 1) }
+        return (UInt64(base.numer), UInt64(base.denom))
+    }()
+
+    /// CPU times come in the machine's own clock ticks (41.7 ns on Apple silicon).
+    private static func nanoseconds(_ ticks: UInt64) -> UInt64 {
+        let whole = ticks / timebase.denom, part = ticks % timebase.denom
+        return whole &* timebase.numer &+ part &* timebase.numer / timebase.denom
     }
 
     /// Parent and executable path, or nil when the process has gone or cannot be read.

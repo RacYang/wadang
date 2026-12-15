@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The clock as a 24-hour single-hand watch: midnight at both ends of the scale, noon at the top, a
 /// tick every half hour. In the middle the night is a band (on a dark face, the day), with the real
-/// moon above the time and the city under it; on a side a `SideDial` of how much of
+/// moon above the time and the city in the scale's opening; on a side a `SideDial` of how much of
 /// the day has gone, the time and the city's name. With a city other than the system's, a gray triangle is local time.
 nonisolated struct ClockGauge: Sendable {
     let now: Date
@@ -58,31 +58,27 @@ nonisolated struct ClockGauge: Sendable {
         if let localHour { Print.marker(ctx, Self.degrees(localHour), radius: r, color: palette.gray) }
         if let place { drawMoon(ctx, Moon.look(at: now, at: place), south: place.latitude < 0, palette: palette) }
         Print.figure(time, size: 28, color: palette.ink).draw(ctx, centerX: 0, baseline: 50.2)
-        let line = cityLine(palette)
-        if isFollowing { drawArrow(ctx, at: CGPoint(x: line.x - 6, y: 65.4), color: palette.ink) }
-        line.run.draw(ctx, x: line.x, baseline: 68.9)
-        Print.chevron(ctx, .down, at: CGPoint(x: line.x + line.run.width + 5.2, y: 65.8), size: 3, width: 1.1, color: palette.ink)
+        let city = cityLabel(palette)
+        city.draw(ctx)
+        if isFollowing { drawArrow(ctx, at: Print.point(city.left(Self.signGap), Print.RingLabel.radius * r), color: palette.ink) }
+        Print.chevron(ctx, .down, at: Print.point(city.right(Self.signGap), Print.RingLabel.radius * r), size: 3, width: 1.1, color: palette.ink)
         Print.hand(ctx, Self.degrees(day.hour), radius: r, palette: palette)
     }
 
-    func drawSide(_ ctx: GraphicsContext, seat: Seat, palette: Palette) {
-        SideDial(seat: seat, level: day.hour / 24, color: palette.ink).draw(ctx, palette: palette)
-        Print.figure(time, size: SideDial.timeSize, color: palette.ink).draw(ctx, centerX: 0, baseline: SideDial.figureBaseline)
-        Print.label(city, size: 9, color: palette.gray, within: 70).draw(ctx, centerX: 0, baseline: SideDial.nameBaseline)
+    func side(_ palette: Palette) -> SideDial {
+        SideDial(level: day.hour / 24, color: palette.ink, reading: .time(time), foot: .name(city))
     }
 
-    /// The city's line in the middle: the location arrow when following the system, the name, a chevron.
-    private func cityLine(_ palette: Palette) -> (run: Print.Run, x: CGFloat, lead: CGFloat) {
-        let run = Print.label(city, size: 9.5, color: palette.ink, within: 72)
-        let lead: CGFloat = isFollowing ? 10 : 0
-        return (run, -(lead + run.width + 9) / 2 + lead, lead)
+    /// From an end of the city's name to the middle of the arrow or the chevron beside it, in degrees.
+    private static let signGap = 5.3
+
+    /// The city on the ring, in the middle of the arrow (when following the system) and the chevron.
+    private func cityLabel(_ palette: Palette) -> Print.RingLabel {
+        Print.RingLabel(city, size: 9, color: palette.ink, faceRadius: Seat.center.radius, within: 88).shifted(isFollowing ? 0 : 3)
     }
 
     /// Where a click picks another city.
-    func cityFrame() -> CGRect {
-        let line = cityLine(.light)
-        return CGRect(x: line.x - line.lead, y: 59, width: line.lead + line.run.width + 9, height: 13)
-    }
+    func cityFrame() -> CGRect { cityLabel(.light).frame(left: isFollowing ? 8 : 0, right: 8) }
 
     /// The location arrow, 7pt.
     private func drawArrow(_ ctx: GraphicsContext, at c: CGPoint, color: NSColor) {
