@@ -60,4 +60,4 @@ The battery figures come from private IORegistry keys. A macOS update may rename
 
 ## License
 
-[MIT](LICENSE) © 2026 RaCoo Yang
+The code is [MIT](LICENSE) © 2026 RaCoo Yang. Xiaoyuan, the small yellow face, is not part of it: all rights reserved, see [ARTWORK.md](ARTWORK.md).

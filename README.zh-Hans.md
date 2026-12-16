@@ -60,4 +60,4 @@
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 RaCoo Yang
+代码是 [MIT](LICENSE) © 2026 RaCoo Yang。小圆（那张黄色的小圆脸）不在其中，保留所有权利，见 [ARTWORK.md](ARTWORK.md)。
