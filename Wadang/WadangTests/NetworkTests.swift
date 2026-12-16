@@ -70,27 +70,11 @@ struct NetRouteTests {
     }
 }
 
-struct NetworkIconTests {
-    private func online(_ kind: NetStatus.Link.Kind, _ down: Double) -> NetStatus { .online(.init(kind: kind), down: NetSpeed(down), up: NetSpeed(0)) }
-    private func lit(_ tile: MenuBarIcon.Tile) -> Int { tile.rays.count { $0 == .lit } }
-
-    @Test func theSignIsTheConnectionAndTheRaysTheSpeedDown() {
-        let fast = MenuBarIcon.Tile.network(online(.wifi(bars: 2), 1e7))
-        #expect(fast.sign == .wifi && lit(fast) == 8)
-        // The bottom ray tells an idle connection from none.
-        #expect(MenuBarIcon.Tile.network(online(.wired, 0)).sign == .cable && lit(.network(online(.wired, 0))) == 1)
-    }
-
-    @Test func noConnectionWantsALookAndNotKnownYetDoesNot() {
-        let offline = MenuBarIcon.Tile.network(.offline)
-        #expect(offline.sign == .noNetwork && offline.signAccent && lit(offline) == 0)
-        #expect(MenuBarIcon.Tile.network(nil) == MenuBarIcon.Tile(sign: .wifi, isFaint: true))
-    }
-
-    @Test func theMenuBarDoesNotSpeakOfTheRoute() {
-        let status = NetStatus.online(.init(kind: .wired, isTunneled: true), down: NetSpeed(0), up: NetSpeed(0))
-        #expect(NetText.accessibility(status, withRoute: true).contains("代理"))
-        #expect(!NetText.accessibility(status, withRoute: false).contains("代理"))
+struct NetworkTextTests {
+    @Test func whatIsSpoken() {
+        let status = NetStatus.online(.init(kind: .wired, isTunneled: true), down: NetSpeed(1.2e6), up: NetSpeed(0))
+        #expect(NetText.accessibility(status) == "网络：有线，经代理或 VPN，下行 1.2 MB/s，上行 0 KB/s")
+        #expect(NetText.accessibility(.offline) == "网络：没有连接")
     }
 
     @Test func theSignalInArcs() {

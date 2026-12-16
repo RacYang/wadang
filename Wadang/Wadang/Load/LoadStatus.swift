@@ -3,7 +3,11 @@ import Foundation
 /// How hard the Mac is working, in whole percent: the CPU over the last ten seconds and the memory
 /// pressure now.
 nonisolated struct LoadStatus: Equatable, Sendable {
-    enum Part: Equatable, Sendable { case cpu, memory }
+    enum Part: Equatable, Sendable {
+        case cpu, memory
+
+        var title: String { self == .cpu ? "CPU" : "内存压力" }
+    }
 
     /// The CPU is nearly all in use from here.
     static let highCPU = 90
@@ -17,12 +21,8 @@ nonisolated struct LoadStatus: Equatable, Sendable {
 
     var cpuIsHigh: Bool { cpu >= Self.highCPU }
 
-    /// The one that stands for both where there is room for one: what wants a look, else the higher.
-    var tighter: Part {
-        guard let memory else { return .cpu }
-        if cpuIsHigh != memoryIsShort { return cpuIsHigh ? .cpu : .memory }
-        return memory > cpu ? .memory : .cpu
-    }
+    /// The one that stands for both: the CPU, unless it is the memory that is short and the CPU is not.
+    var shown: Part { memoryIsShort && memory != nil && !cpuIsHigh ? .memory : .cpu }
 
     func percent(_ part: Part) -> Int { part == .memory ? memory ?? 0 : cpu }
     func needsAttention(_ part: Part) -> Bool { part == .memory ? memoryIsShort : cpuIsHigh }

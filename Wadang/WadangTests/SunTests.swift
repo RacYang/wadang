@@ -78,33 +78,11 @@ struct SunTests {
         #expect(abs(minutes(local(found.set, id)) - minutes(set)) <= 3)
     }
 
-    @Test func noonAltitudeIsNinetyMinusLatitudePlusDeclination() throws {
-        // Los Angeles at solar noon in early December: 90 − 34.05 − 22.0 ≈ 33.9°.
-        let place = try #require(ZoneLocations.location(of: TimeZone(identifier: "America/Los_Angeles")!))
-        let highest = Sun.path(over: Sun.day(of: instant, in: TimeZone(identifier: "America/Los_Angeles")!), at: place, step: 60).map(\.altitude).max()!
-        #expect(abs(highest - 33.9) < 0.5)
-    }
-
-    @Test func polarNightNeverRises() throws {
-        let place = try #require(ZoneLocations.location(of: TimeZone(identifier: "Arctic/Longyearbyen")!))
-        #expect(Sun.path(over: Sun.day(of: instant, in: TimeZone(identifier: "Arctic/Longyearbyen")!), at: place).allSatisfy { $0.altitude < Sun.horizon })
-    }
-
-    @Test func pathRunsMidnightToMidnight() throws {
-        let zone = try #require(TimeZone(identifier: "Asia/Shanghai"))
-        let day = Sun.day(of: instant, in: zone)
-        let path = Sun.path(over: day, at: GeoPoint(latitude: 0, longitude: 0))
-        #expect(path.count == 289)
-        #expect(path.first!.date == day.start)
-        #expect(path.last!.date == day.end)
-        #expect(day.contains(instant))
-        #expect(ClockText.time(day.start, in: zone) == "00:00")
-    }
-
-    @Test func dayIsTwentyFiveHoursWhenClocksGoBack() throws {
-        // Los Angeles left daylight saving on 2026-11-01.
-        let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
-        let noon = Date(timeIntervalSince1970: 1_793_559_600)  // 2026-11-01 19:00 UTC, 11:00 there
-        #expect(Sun.day(of: noon, in: zone).duration == 25 * 3600)
+    @Test func itIsDayByTheSunOrWithoutACityByTheClock() throws {
+        func isUp(_ iso: String, _ id: String) throws -> Bool { Sun.isUp(at: try Date(iso, strategy: .iso8601), in: try #require(TimeZone(identifier: id))) }
+        // Los Angeles, December 2: 06:42 to 16:44.
+        #expect(try isUp("2026-12-02T22:05:00Z", "America/Los_Angeles") && !isUp("2026-12-03T01:05:00Z", "America/Los_Angeles"))
+        #expect(try !isUp("2026-12-02T11:00:00Z", "Arctic/Longyearbyen") && isUp("2026-06-21T23:00:00Z", "Arctic/Longyearbyen"))
+        #expect(try isUp("2026-12-02T12:00:00Z", "GMT") && !isUp("2026-12-02T18:00:00Z", "GMT"))
     }
 }

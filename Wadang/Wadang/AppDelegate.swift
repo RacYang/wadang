@@ -19,7 +19,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         updater = Updater()
         battery.start()
         clock.start()
-        statusItem = StatusItemController(battery: battery, clock: clock, quota: quota, load: load, network: network, updater: updater)
+        statusItem = StatusItemController(sources: Sources(battery: battery, clock: clock, quota: quota, load: load, network: network), updater: updater)
         quota.start()
         updater.start()
     }

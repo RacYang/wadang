@@ -74,20 +74,42 @@ nonisolated enum Sun {
         return Sky.altitude(rightAscension: rightAscension, declination: declination, days: n, at: place)
     }
 
-    /// The local day holding `now` in `zone`, midnight to midnight: 23 or 25 hours on the days the
-    /// clocks change.
-    static func day(of now: Date, in zone: TimeZone) -> DateInterval {
+    /// Whether it is day in `zone`: by the sun over its city, or, for a zone without one, by the clock.
+    static func isUp(at date: Date, in zone: TimeZone) -> Bool {
+        if let place = ZoneLocations.location(of: zone) { return altitude(at: date, at: place) >= horizon }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
-        return calendar.dateInterval(of: .day, for: now)!
+        return (6..<18).contains(calendar.component(.hour, from: date))
+    }
+}
+
+/// Time since J2000, the tilt of the earth's axis, the sun's place on the ecliptic, and turning a
+/// place in the sky into an altitude over a place on earth.
+nonisolated private enum Sky {
+    /// Days since J2000.0.
+    static func days(_ date: Date) -> Double {
+        date.timeIntervalSince1970 / 86400 + 2440587.5 - 2451545.0
     }
 
-    /// The sun's altitude every `step` seconds across `day`, both ends included.
-    static func path(over day: DateInterval, at place: GeoPoint,
-                     step: TimeInterval = 300) -> [(date: Date, altitude: Double)] {
-        stride(from: 0, through: day.duration, by: step).map { offset in
-            let date = day.start.addingTimeInterval(offset)
-            return (date, altitude(at: date, at: place))
-        }
+    /// The obliquity of the ecliptic, in radians.
+    static func obliquity(_ n: Double) -> Double {
+        (23.439 - 0.0000004 * n) * .pi / 180
+    }
+
+    /// The sun's ecliptic longitude in degrees, from NOAA's low-precision solar formulae.
+    static func sunLongitude(_ n: Double) -> Double {
+        let meanLongitude = (280.460 + 0.9856474 * n).truncatingRemainder(dividingBy: 360)
+        let meanAnomaly = (357.528 + 0.9856003 * n).truncatingRemainder(dividingBy: 360) * .pi / 180
+        return meanLongitude + 1.915 * sin(meanAnomaly) + 0.020 * sin(2 * meanAnomaly)
+    }
+
+    /// Geocentric altitude in degrees of a body at the given right ascension and declination
+    /// (radians), `n` days after J2000, over `place`.
+    static func altitude(rightAscension: Double, declination: Double, days n: Double, at place: GeoPoint) -> Double {
+        let rad = Double.pi / 180
+        let siderealHours = (18.697374558 + 24.06570982441908 * n).truncatingRemainder(dividingBy: 24)
+        let hourAngle = (siderealHours * 15 + place.longitude) * rad - rightAscension
+        let lat = place.latitude * rad
+        return asin(sin(lat) * sin(declination) + cos(lat) * cos(declination) * cos(hourAngle)) / rad
     }
 }

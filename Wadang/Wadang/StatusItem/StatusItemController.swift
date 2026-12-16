@@ -1,47 +1,42 @@
 import AppKit
-import ServiceManagement
-import SwiftUI
+import Observation
 
-/// The one menu bar item: every module shown in one picture (`MenuBarIcon`), a
-/// click anywhere on it opens the panel right under it, a right-click (or ⌃-click) its menu.
+/// The one menu bar item: the time and, left of it, the little one with a mark for each thing that
+/// wants a look. A click anywhere on it opens the panel right under it, a right-click (or ⌃-click)
+/// its menu.
 ///
-/// Which of them show is the app's own setting (`ModuleChoice`). The item keeps the autosave
+/// What the panel shows is the app's own setting (`ModuleChoice`). The item keeps the autosave
 /// name of the battery item it grew from, so it stands where the user put that one. ⌘-dragging it
-/// off the bar takes all of them away; opening the app again brings it back.
+/// off the bar takes all of it away; opening the app again brings it back.
 @MainActor
 final class StatusItemController: NSObject {
-    private let battery: BatteryMonitor
-    /// What each app uses of the power and of the CPU.
-    private let appPower = AppUseMonitor(.energy, floor: 0.05)
-    private let appCPU = AppUseMonitor(.cpuTime, floor: 0)
-    private let clock: ClockModel
-    private let quota: QuotaMonitor
-    private let load: LoadMonitor
-    private let network: NetMonitor
+    private let sources: Sources
     private let updater: Updater
     private let defaults: UserDefaults
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let state = PanelState()
-    private let panel = CardPanel()
-    private lazy var menu = AppMenu(controller: self, quota: quota, updater: updater)
+    private let view = MenuBarView(frame: .zero)
+    private lazy var xiaoyuan = Xiaoyuan(bar: view.stage)
+    private lazy var panel = PanelController(sources)
+    private lazy var menu = AppMenu(controller: self, quota: sources.quota, updater: updater)
     private var chosen: [Module] {
         didSet {
             ModuleChoice.save(chosen, to: defaults)
-            modulesChanged()
+            readWhatIsShown()
+            close()
+            report()
         }
     }
-    private var lastIcon: MenuBarIcon?
+    private var reports = Reports()
+    private var reportAgain: DispatchWorkItem?
+    private var picture: MenuBarPicture?
+    private var isDark: Bool?
     private var outsideClickMonitor: Any?
-    private var itemMoveObservers: [NSObjectProtocol] = []
     private var systemObservers: [NSObjectProtocol] = []
     private var shownObservation: NSKeyValueObservation?
 
-    init(battery: BatteryMonitor, clock: ClockModel, quota: QuotaMonitor, load: LoadMonitor, network: NetMonitor, updater: Updater,
-         defaults: UserDefaults = .standard) {
-        (self.battery, self.clock, self.quota, self.updater) = (battery, clock, quota, updater)
-        (self.load, self.network) = (load, network)
-        self.defaults = defaults
+    init(sources: Sources, updater: Updater, defaults: UserDefaults = .standard) {
+        (self.sources, self.updater, self.defaults) = (sources, updater, defaults)
         chosen = ModuleChoice.load(from: defaults)
         super.init()
         item.autosaveName = "battery"
@@ -51,13 +46,30 @@ final class StatusItemController: NSObject {
             item.isVisible = true
             ModuleChoice.save(chosen, to: defaults)
         }
-        item.button?.target = self
-        item.button?.action = #selector(clicked)
-        item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
-        panel.onEscape = { [weak self] in
-            guard let self, !self.state.back() else { return }
-            self.close()
+        if let button = item.button {
+            button.target = self
+            button.action = #selector(clicked)
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+            button.imagePosition = .imageOnly
+            view.frame = button.bounds
+            view.autoresizingMask = [.width, .height]
+            button.addSubview(view)
         }
+        view.onPointer = { [weak self] isOn in
+            guard let self, self.showsXiaoyuan else { return }
+            self.xiaoyuan.act { $0.hover(isOn) }
+        }
+        view.onAppearance = { [weak self] in
+            // For each copy of the menu bar the system puts the item into another appearance for a
+            // moment and back, after every change of its picture. Only one that stays counts.
+            Task { @MainActor in self?.appearanceMayHaveChanged() }
+        }
+        xiaoyuan.ground = { [weak self] in self?.ground ?? .init() }
+        xiaoyuan.onChange = { [weak self] in self?.render() }
+        panel.onEscape = { [weak self] in self?.close() }
+        panel.onShow = { [weak self] in self?.seat() }
+        panel.onPress = { [weak self] in self?.xiaoyuan.press($0) ?? false }
+        panel.onPoint = { [weak self] in self?.xiaoyuan.point($0) }
         shownObservation = item.observe(\.isVisible, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -65,17 +77,22 @@ final class StatusItemController: NSObject {
                 self.readWhatIsShown()
             }
         }
-        modulesChanged()
-        watchIcon()
-        watchPanel()
+        readWhatIsShown()
+        xiaoyuan.act(atOnce: true) { $0.know(false) }
+        report(atOnce: true)
+        watch()
         watchSystem()
     }
 
     // MARK: what is shown
 
-    /// The modules shown, left to right.
+    /// The modules turned on, in the menu's order.
     var modules: [Module] { ModuleChoice.shown(chosen, hasBattery: hasBattery) }
-    var hasBattery: Bool { battery.status != nil }
+    var hasBattery: Bool { sources.battery.status != nil }
+    /// Those of them there is something to see of.
+    private var visible: [Module] { ModuleChoice.visible(modules, quotaIsAbsent: sources.quota.present.isEmpty) }
+    /// With nothing but the clock on there is nothing for it to look after.
+    private var showsXiaoyuan: Bool { modules != [.clock] }
 
     func toggle(_ module: Module) { chosen = ModuleChoice.toggled(chosen, module, hasBattery: hasBattery) }
 
@@ -87,72 +104,110 @@ final class StatusItemController: NSObject {
     /// Not on the menu bar, nothing is read.
     private func readWhatIsShown() {
         func reads(_ module: Module) -> Bool { item.isVisible && modules.contains(module) }
-        quota.isActive = reads(.quota)
-        load.isActive = reads(.load)
-        network.isActive = reads(.network)
+        sources.quota.isActive = reads(.quota)
+        sources.load.isActive = reads(.load)
+        sources.network.isActive = reads(.network)
     }
 
-    private func modulesChanged() {
-        readWhatIsShown()
-        panel.show(PanelView(modules: modules, state: state, battery: battery, appPower: appPower, appCPU: appCPU, clock: clock, quota: quota,
-                             load: load, network: network))
-        renderIcon()
-        if panel.isVisible { place() }
-    }
+    // MARK: what wants a look
 
-    // MARK: the icon
-
-    private func watchIcon() {
+    private func watch() {
         let hadBattery = hasBattery
         withObservationTracking {
-            _ = battery.status
-            _ = clock.now
-            _ = clock.zone
-            _ = quota.ledger
-            _ = quota.settledAt
-            _ = quota.providers
-            _ = load.status
-            _ = network.status
+            _ = (sources.battery.status, sources.clock.now, sources.clock.zone, sources.quota.ledger, sources.quota.settledAt, sources.quota.providers)
+            _ = (sources.load.status, sources.network.status)
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                self.hasBattery == hadBattery ? self.renderIcon() : self.modulesChanged()
-                self.watchIcon()
+                if self.hasBattery != hadBattery { self.readWhatIsShown() }
+                self.report()
+                self.watch()
             }
         }
     }
 
-    private func renderIcon() {
-        guard let button = item.button else { return }
+    private var tightest: QuotaBoard.Segment? {
         let now = Date.now
-        var parts: [MenuBarIcon.Part] = [], spoken: [String] = []
-        for module in modules {
-            switch module {
-            case .quota:
-                let board = QuotaBoard(readings: quota.ledger.readings, now: now, providers: quota.providers)
-                parts.append(.tile(.quota(board.segments, now: now)))
-                spoken.append(QuotaText.accessibility(board.segments))
-            case .network:
-                parts.append(.tile(.network(network.status)))
-                spoken.append(NetText.accessibility(network.status, withRoute: false))
-            case .clock:
-                parts.append(.time(ClockText.time(clock.now, in: clock.zone.resolved())))
-                spoken.append(ClockText.accessibility(clock.now, zone: clock.zone))
-            case .load:
-                parts.append(.tile(.load(load.status)))
-                spoken.append(LoadText.accessibility(load.status))
-            case .battery:
-                guard let status = battery.status else { continue }
-                parts.append(.tile(.battery(status)))
-                spoken.append(BatteryText.accessibility(status))
+        return QuotaBoard.tightest(sources.board(at: now).segments, at: now)
+    }
+
+    /// Each block that wants a look, and in words why.
+    private var troubles: [Block: String] {
+        var troubles: [Block: String] = [:]
+        if sources.network.status?.isOffline == true { troubles[.network] = "断网" }
+        if let load = sources.load.status, load.needsAttention(load.shown) { troubles[.load] = load.shown == .cpu ? "CPU \(load.cpu)%" : "内存不足" }
+        if let battery = sources.battery.status, battery.needsAttention { troubles[.battery] = battery.isUndersupplied ? "接着电仍在掉电" : "电量低" }
+        if let segment = tightest, !segment.stale, let window = segment.window, window.needsAttention(at: .now) {
+            troubles[.quota] = "\(segment.name) " + (window.isEmpty ? "额度用完" : "额度用得快")
+        }
+        return troubles
+    }
+
+    private func report(atOnce: Bool = false) {
+        let shown = modules, on = Set(Block.allCases.filter { shown.contains($0.module) })
+        reportAgain?.cancel()
+        if let wait = reports.update(Set(troubles.keys), on: on, at: ProcessInfo.processInfo.systemUptime) {
+            let again = DispatchWorkItem { [weak self] in self?.report() }
+            reportAgain = again
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: again)
+        }
+        let battery = sources.battery.status, hour = Calendar.current.component(.hour, from: .now), isNight = hour >= 23 || hour < 6
+        let isPlugged = on.contains(.battery) && battery?.connected == true, isShort = battery?.isUndersupplied == true
+        let isKnown = on.contains {
+            switch $0 {
+            case .load: sources.load.status != nil
+            case .network: sources.network.status != nil
+            case .battery: battery != nil
+            case .quota: !sources.quota.ledger.readings.isEmpty
             }
         }
-        let icon = MenuBarIcon(parts: parts)
-        if icon != lastIcon {
-            button.image = icon.image()
-            lastIcon = icon
+        let stage = xiaoyuan.stage
+        guard showsXiaoyuan, atOnce || Set(stage.troubles) != reports.shown || stage.isPlugged != isPlugged || stage.isShortOfPower != isShort
+                || stage.isKnown != isKnown || stage.isNight != isNight else { return render() }
+        xiaoyuan.act(atOnce: atOnce) { stage in
+            stage.turn(night: isNight)
+            stage.know(isKnown)
+            stage.shortOfPower(isShort)
+            stage.plug(isPlugged)
+            // What is over goes first, so that the room is there for what comes.
+            for block in Stage.order where !reports.shown.contains(block) { stage.trouble(block, false) }
+            for block in Stage.order where reports.shown.contains(block) { stage.trouble(block, true) }
         }
-        button.setAccessibilityLabel(spoken.joined(separator: "。"))
+    }
+
+    // MARK: the picture
+
+    private var time: String? { modules.contains(.clock) ? ClockText.time(sources.clock.now, in: sources.clock.zone.resolved()) : nil }
+    private var tail: CGFloat { MenuBarPicture(time: time, room: showsXiaoyuan ? Stage.small : nil).tail }
+
+    private func appearanceMayHaveChanged() {
+        let isDark = item.button?.effectiveAppearance.isDark
+        guard isDark != self.isDark else { return }
+        self.isDark = isDark
+        // The same picture in other colours.
+        picture = nil
+        xiaoyuan.redraw()
+    }
+
+    private func render() {
+        guard let button = item.button else { return }
+        let stage = xiaoyuan.stage, clock = sources.clock, shows = showsXiaoyuan
+        // What it does in the panel changes nothing here.
+        let stands = shows && !xiaoyuan.isPlaying && stage.spot == .bar
+        let next = MenuBarPicture(time: time, room: shows ? xiaoyuan.room : nil, frame: stands ? stage.frame : nil,
+                                  corner: stands ? CGPoint(x: stage.place.right, y: stage.place.middle) : .zero, isShortOfPower: stands && stage.isShortOfPower)
+        (view.tail, view.origin) = (next.tail, CGPoint(x: stage.place.right, y: stage.place.middle))
+        view.isHidden = !shows
+        if next != picture {
+            button.image = next.image()
+            if picture?.width != next.width { item.length = next.width }
+            picture = next
+        }
+        let time = modules.contains(.clock) ? [ClockText.accessibility(clock.now, zone: clock.zone)] : []
+        let troubles = troubles, said = Stage.order.filter(reports.shown.contains).compactMap { troubles[$0] }
+        let state = shows ? (said.isEmpty ? ["没事"] : said) + (stage.isPlugged && !stage.isShortOfPower ? ["接着电"] : []) : []
+        let label = (time + state).joined(separator: "，")
+        if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
     }
 
     /// Redraw at once when the clock is set, the system zone changes, or the Mac wakes; the minute
@@ -161,12 +216,49 @@ final class StatusItemController: NSObject {
         func watch(_ center: NotificationCenter, _ name: Notification.Name, _ body: @escaping @MainActor () -> Void) {
             systemObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in Task { @MainActor in body() } })
         }
-        let clock = clock, quota = quota
+        let clock = sources.clock, quota = sources.quota
         watch(.default, .NSSystemClockDidChange) { clock.refresh() }
         watch(.default, .NSSystemTimeZoneDidChange) { clock.refresh() }
         watch(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) {
             clock.refresh()
             quota.refresh()
+        }
+    }
+
+    // MARK: the little one's places
+
+    /// The item on the screen; its right end stays where it is whatever its width.
+    private var itemFrame: (frame: NSRect, screen: NSScreen)? {
+        guard let button = item.button, let window = button.window, let screen = window.screen ?? NSScreen.main else { return nil }
+        return (window.convertToScreen(button.convert(button.bounds, to: nil)), screen)
+    }
+
+    private var ground: Xiaoyuan.Ground {
+        guard let (frame, screen) = itemFrame else { return .init() }
+        let top = screen.frame.maxY
+        // With the panel gone it still hops from where its seat was.
+        var ground = Xiaoyuan.Ground(place: xiaoyuan.stage.place, area: frame.insetBy(dx: -40, dy: -10), screenTop: top, scale: screen.backingScaleFactor, isDark: item.button?.effectiveAppearance.isDark == true)
+        ground.place.right = frame.maxX - tail
+        ground.place.middle = top - frame.midY
+        guard let (corner, content, seat) = panel.shown else { return ground }
+        let size = content.layout.size
+        func point(_ p: CGPoint) -> CGPoint { CGPoint(x: corner.x + p.x, y: top - corner.y + p.y) }
+        ground.area = ground.area.union(NSRect(x: corner.x, y: corner.y - size.height, width: size.width, height: size.height))
+        for place in content.layout.places { ground.place.windows[place.block] = point(CGPoint(x: place.box.midX, y: place.box.midY)) }
+        if let seat { (ground.place.seat, ground.place.ledge) = (point(seat.middle), point(CGPoint(x: 0, y: seat.ledge)).y) }
+        return ground
+    }
+
+    /// After each change in the panel: it comes down where there is a seat, and ducks while a list
+    /// is open there.
+    private func seat() {
+        guard showsXiaoyuan, let (_, _, place) = panel.shown else { return }
+        let hasSeat = place != nil, stage = xiaoyuan.stage, isDucked = panel.isInList
+        guard stage.isOpen != hasSeat || stage.isDucked != (isDucked && hasSeat) || stage.place != ground.place else { return }
+        xiaoyuan.act { stage in
+            guard hasSeat else { return stage.goUp() }
+            stage.comeDown()
+            stage.duck(isDucked)
         }
     }
 
@@ -178,28 +270,19 @@ final class StatusItemController: NSObject {
             close()
             showMenu()
         } else {
-            panel.isVisible ? close() : open()
+            panel.isOpen ? close() : open()
         }
     }
 
     private func open() {
-        battery.refresh()
-        clock.refresh()
-        clock.prepareCatalog()
-        quota.refresh(olderThan: QuotaMonitor.openGap)
-        network.isWatched = true
-        state.isShown = true
-        place()
-        panel.makeKeyAndOrderFront(nil)
+        guard let (frame, screen) = itemFrame, let bottom = item.button?.window?.frame.minY else { return }
+        sources.battery.refresh()
+        sources.clock.refresh()
+        sources.clock.prepareCatalog()
+        sources.quota.refresh(olderThan: QuotaMonitor.openGap)
+        sources.network.isWatched = true
+        panel.open(visible, under: NSPoint(x: frame.midX, y: bottom), on: screen)
         item.button?.highlight(true)
-        // Keep the panel under the item when it moves or changes width while open.
-        if let itemWindow = item.button?.window {
-            itemMoveObservers = [NSWindow.didMoveNotification, NSWindow.didResizeNotification].map { name in
-                NotificationCenter.default.addObserver(forName: name, object: itemWindow, queue: .main) { [weak self] _ in
-                    Task { @MainActor in self?.place() }
-                }
-            }
-        }
         // A real click on the menu bar item can also reach this global monitor, ahead of the
         // button's action; closing here would let `clicked` reopen the panel. The item handles its
         // own clicks, so they are left to it.
@@ -214,39 +297,14 @@ final class StatusItemController: NSObject {
     }
 
     private func close() {
-        guard panel.isVisible else { return }
-        panel.orderOut(nil)
+        guard panel.isOpen else { return }
+        panel.close()
         item.button?.highlight(false)
         if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
         outsideClickMonitor = nil
-        itemMoveObservers.forEach(NotificationCenter.default.removeObserver)
-        itemMoveObservers = []
-        network.isWatched = false
-        state.isShown = false
-        // The next opening starts over, without playing the way back.
-        state.reset()
-    }
-
-    /// Reading what each app uses costs a little, so it runs only while the circle where a click
-    /// shows it is in the middle: the power for the battery, the CPU for the load.
-    private func watchPanel() {
-        let focus = withObservationTracking {
-            state.isShown ? Arrangement(modules: modules, focus: state.focus).focus : nil
-        } onChange: { [weak self] in
-            Task { @MainActor in self?.watchPanel() }
-        }
-        for (monitor, module) in [(appPower, Module.battery), (appCPU, .load)] where monitor.isRunning != (focus == module) {
-            monitor.isRunning ? monitor.stop() : monitor.start()
-        }
-    }
-
-    /// Top edge 6pt under the menu bar item, centred on it, kept on screen.
-    private func place() {
-        guard let buttonWindow = item.button?.window, let screen = buttonWindow.screen ?? NSScreen.main else { return }
-        let size = CGSize(width: Arrangement(modules: modules).width, height: Arrangement.height)
-        let anchor = buttonWindow.frame, visible = screen.visibleFrame
-        let x = min(max(anchor.midX - size.width / 2, visible.minX + 8), visible.maxX - size.width - 8)
-        panel.setFrame(NSRect(x: x, y: anchor.minY - 6 - size.height, width: size.width, height: size.height), display: true)
+        sources.network.isWatched = false
+        // Whatever is on by now: if it came down it goes back.
+        if xiaoyuan.stage.isOpen { xiaoyuan.act { $0.goUp() } }
     }
 
     /// Lets the system place the menu as for any menu bar item: just below the bar, aligned with
@@ -255,105 +313,5 @@ final class StatusItemController: NSObject {
         item.menu = menu.make()
         item.button?.performClick(nil)
         item.menu = nil
-    }
-}
-
-/// The item's menu, rebuilt on each open so it always shows the current state: what is on the menu
-/// bar; the battery's, the clock's and the quota's own entries; login, updates; quit.
-@MainActor
-final class AppMenu: NSObject {
-    private unowned let controller: StatusItemController
-    private let quota: QuotaMonitor
-    private let updater: Updater
-
-    init(controller: StatusItemController, quota: QuotaMonitor, updater: Updater) {
-        (self.controller, self.quota, self.updater) = (controller, quota, updater)
-    }
-
-    func make() -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.addItem(.sectionHeader(title: "菜单栏显示"))
-        let shown = controller.modules
-        for module in Module.allCases where module != .battery || controller.hasBattery {
-            let entry = menu.addItem(withTitle: module.title, action: #selector(toggleModule(_:)), keyEquivalent: "")
-            entry.target = self
-            entry.representedObject = module
-            entry.state = shown.contains(module) ? .on : .off
-            // The last one on the menu bar stays: its tick cannot be taken away.
-            entry.isEnabled = shown != [module]
-        }
-        menu.addItem(.separator())
-        if controller.hasBattery {
-            menu.addItem(settings("电池设置…", url: "x-apple.systempreferences:com.apple.Battery-Settings.extension"))
-        }
-        menu.addItem(settings("日期与时间设置…", url: "x-apple.systempreferences:com.apple.Date-Time-Settings.extension"))
-        menu.addItem(.separator())
-        menu.addItem(.sectionHeader(title: "额度显示"))
-        for provider in QuotaProvider.allCases {
-            let entry = menu.addItem(withTitle: provider.name, action: #selector(toggleProvider(_:)), keyEquivalent: "")
-            entry.target = self
-            entry.representedObject = provider
-            entry.state = quota.providers.contains(provider) ? .on : .off
-            entry.isEnabled = quota.providers != [provider]
-        }
-        menu.addItem(.separator())
-        let login = menu.addItem(withTitle: "登录时打开", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
-        login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        if let release = updater.available {
-            let item = menu.addItem(withTitle: "下载 \(release.version)…", action: #selector(downloadUpdate), keyEquivalent: "")
-            item.target = self
-            item.badge = NSMenuItemBadge(string: "新版本")
-        } else if updater.isChecking {
-            menu.addItem(withTitle: "正在检查更新…", action: nil, keyEquivalent: "").isEnabled = false
-        } else {
-            menu.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
-        }
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        return menu
-    }
-
-    /// An entry opening a pane of System Settings.
-    private func settings(_ title: String, url: String) -> NSMenuItem {
-        let entry = NSMenuItem(title: title, action: #selector(openSettings(_:)), keyEquivalent: "")
-        entry.target = self
-        entry.representedObject = url
-        return entry
-    }
-
-    @objc private func toggleModule(_ sender: NSMenuItem) {
-        if let module = sender.representedObject as? Module { controller.toggle(module) }
-    }
-
-    @objc private func toggleProvider(_ sender: NSMenuItem) {
-        if let provider = sender.representedObject as? QuotaProvider { quota.providers = QuotaChoice.toggled(quota.providers, provider) }
-    }
-
-    @objc private func openSettings(_ sender: NSMenuItem) {
-        if let link = sender.representedObject as? String, let url = URL(string: link) {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    @objc private func checkForUpdates() {
-        updater.checkNow()
-    }
-
-    @objc private func downloadUpdate() {
-        if let release = updater.available { updater.download(release) }
-    }
-
-    @objc private func toggleLaunchAtLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
-        } catch {
-            NSSound.beep()
-        }
     }
 }

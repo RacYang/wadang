@@ -11,15 +11,15 @@ nonisolated struct QuotaReading: Equatable, Sendable {
     func isStale(at now: Date) -> Bool { now.timeIntervalSince(readAt) > Self.staleAfter }
 }
 
-/// What the quota circle and the menu bar glyph show at a moment, worked out from the readings: the
-/// scale in one part per provider shown, each its tightest quota; and for a provider with more than
-/// one, the scale it opens into, a part for each of its windows and sub-quotas.
+/// What is left at a moment, worked out from the readings: one line per provider shown, its tightest
+/// quota; and for a provider with more than one, the lines it opens into, one for each of its windows
+/// and sub-quotas.
 nonisolated struct QuotaBoard: Equatable, Sendable {
-    /// One part of the scale.
+    /// One line.
     struct Segment: Equatable, Sendable {
-        /// Under the part's figure.
+        /// Whose or which quota it is.
         let name: String
-        /// What the part shows; nil when there is nothing to show (not signed in, not read yet).
+        /// What is left; nil when there is nothing to show (not signed in, not read yet).
         let window: QuotaWindow?
         /// Taken a while ago: drawn gray.
         let stale: Bool
@@ -27,14 +27,14 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
         let note: String
     }
 
-    /// The providers shown, in order round the scale.
+    /// The providers shown, in order.
     let providers: [QuotaProvider]
     /// One per provider shown, in the same order.
     let segments: [Segment]
-    /// For each provider with more than one window or sub-quota, its own scale.
+    /// For each provider with more than one window or sub-quota, its own lines.
     let parts: [QuotaProvider: [Segment]]
 
-    /// Providers whose figure opens into their parts.
+    /// Providers whose line opens into their parts.
     var expandable: Set<QuotaProvider> { Set(parts.keys) }
 
     init(readings: [QuotaProvider: QuotaReading], now: Date, providers: [QuotaProvider] = QuotaProvider.allCases) {
@@ -70,7 +70,7 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
         self.parts = parts
     }
 
-    /// The one part that stands for all where there is room for one: what most needs watching among
+    /// The one line that stands for all where there is room for one: what most needs watching among
     /// the readings that still hold, an old one only when there is no other. Nil when none has one.
     static func tightest(_ segments: [Segment], at now: Date) -> Segment? {
         let read = segments.filter { $0.window != nil }, fresh = read.filter { !$0.stale }
@@ -78,7 +78,7 @@ nonisolated struct QuotaBoard: Equatable, Sendable {
         return (fresh.isEmpty ? read : fresh).min { order($0.window!.current(at: now), $1.window!.current(at: now)) }
     }
 
-    /// A part's note; an old reading says how old in place of the reset.
+    /// A line's note; an old reading says how old in place of the reset.
     static func note(_ window: QuotaWindow, stale: Bool, age: TimeInterval, now: Date) -> String {
         guard stale else { return QuotaText.note(window, now: now) }
         return "\(QuotaText.windowName(window.length)) · \(QuotaText.readAge(age))"

@@ -50,6 +50,11 @@ nonisolated struct BatteryStatus: Equatable, Sendable {
     var level: Double { Double(percent) / 100 }
     var connected: Bool { flow != .onBattery }
 
+    /// The charger cannot keep up.
+    var isUndersupplied: Bool { flow == .pluggedDraining }
+    /// Nearly empty, or still losing charge on the charger.
+    var needsAttention: Bool { label == .lowBattery || isUndersupplied }
+
     /// `nil` on battery with nothing to report, and whenever the state depends on power
     /// readings that are missing.
     var label: Label? {

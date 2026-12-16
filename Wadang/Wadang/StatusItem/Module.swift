@@ -1,8 +1,6 @@
 import Foundation
 
-/// The things Wadang shows, in the order they stand in the menu bar item and the panel, left to
-/// right: the world outside (what is left of the quota, the network) before the clock, this Mac
-/// (its load, what is left in the battery) after it.
+/// The things Wadang can show, in the order of the menu that turns them on and off.
 nonisolated enum Module: String, CaseIterable, Sendable {
     case quota, network, clock, load, battery
 
@@ -17,7 +15,7 @@ nonisolated enum Module: String, CaseIterable, Sendable {
     }
 }
 
-/// Which modules the menu bar item and the panel show, saved. At least one always stays.
+/// Which modules are turned on, saved. At least one always stays.
 nonisolated enum ModuleChoice {
     static let defaultsKey = "menuBarModules"
     /// The modules there were when the choice was saved. One that came later was never turned off,
@@ -28,7 +26,7 @@ nonisolated enum ModuleChoice {
 
     static func isSaved(in defaults: UserDefaults) -> Bool { defaults.object(forKey: defaultsKey) != nil }
 
-    /// The saved choice and the modules newer than it, left to right; all of them when nothing (or
+    /// The saved choice and the modules newer than it, in the menu's order; all of them when nothing (or
     /// nothing known) is saved.
     static func load(from defaults: UserDefaults) -> [Module] {
         func modules(_ key: String) -> [Module]? { defaults.stringArray(forKey: key)?.compactMap(Module.init(rawValue:)) }
@@ -47,6 +45,12 @@ nonisolated enum ModuleChoice {
     static func shown(_ chosen: [Module], hasBattery: Bool) -> [Module] {
         let shown = chosen.filter { $0 != .battery || hasBattery }
         return shown.isEmpty ? [.clock] : shown
+    }
+
+    /// What there is to look at of those `shown`: a quota with none of its providers installed and
+    /// signed in is left out until one is, though it stays turned on. Alone it stays.
+    static func visible(_ shown: [Module], quotaIsAbsent: Bool) -> [Module] {
+        quotaIsAbsent && shown.count > 1 ? shown.filter { $0 != .quota } : shown
     }
 
     /// `chosen` with `module` added or taken away. Taking away the last one shown changes nothing.

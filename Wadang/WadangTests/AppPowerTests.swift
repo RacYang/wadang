@@ -45,16 +45,17 @@ struct AppGroupingTests {
 struct AppUseMeterTests {
     private let chrome = AppGroup.app("/Applications/Google Chrome.app")
     private let terminal = AppGroup.app("/System/Applications/Utilities/Terminal.app")
+    private func spent(_ energy: [ProcessKey: UInt64]) -> [ProcessKey: ProcessUse] { energy.mapValues { ProcessUse(energy: $0) } }
     private func key(_ pid: Int32, _ start: UInt64 = 1) -> ProcessKey { ProcessKey(pid: pid, start: start) }
 
     @Test func wattsAreEnergyOverTimeSummedPerApp() {
         var meter = AppUseMeter()
         let groups = [key(1): chrome, key(2): chrome, key(3): terminal]
-        meter.add([key(1): 0, key(2): 0, key(3): 0], groups: groups, at: 0)
-        #expect(meter.use().isEmpty)
+        meter.add(spent([key(1): 0, key(2): 0, key(3): 0]), groups: groups, at: 0)
+        #expect(meter.use(.power).isEmpty)
         // 2 s: Chrome's two processes 3 J + 1 J, Terminal 1 J.
-        meter.add([key(1): 3_000_000_000, key(2): 1_000_000_000, key(3): 1_000_000_000], groups: [:], at: 2)
-        let use = meter.use()
+        meter.add(spent([key(1): 3_000_000_000, key(2): 1_000_000_000, key(3): 1_000_000_000]), groups: [:], at: 2)
+        let use = meter.use(.power)
         #expect(use.map(\.group) == [chrome, terminal])
         #expect(abs(use[0].amount - 2) < 1e-9)
         #expect(abs(use[1].amount - 0.5) < 1e-9)
@@ -63,126 +64,98 @@ struct AppUseMeterTests {
     @Test func theWindowSlides() {
         var meter = AppUseMeter(window: 10)
         for (t, joules) in [(0.0, 0.0), (5, 50), (10, 100), (15, 100), (20, 100)] {
-            meter.add([key(1): UInt64(joules * 1e9)], groups: t == 0 ? [key(1): chrome] : [:], at: t)
+            meter.add(spent([key(1): UInt64(joules * 1e9)]), groups: t == 0 ? [key(1): chrome] : [:], at: t)
         }
         // From 10 s to 20 s nothing was used.
-        #expect(meter.use().first?.amount ?? 0 < 1e-9)
+        #expect(meter.use(.power).first?.amount ?? 0 < 1e-9)
     }
 
     @Test func aProcessThatStartedInsideTheWindowCountsFromItsFirstSample() {
         var meter = AppUseMeter()
-        meter.add([key(1): 0], groups: [key(1): chrome], at: 0)
-        meter.add([key(1): 0, key(2): 0], groups: [key(2): terminal], at: 2)
-        meter.add([key(1): 0, key(2): 2_000_000_000], groups: [:], at: 4)
-        #expect(meter.use(floor: 0.05).map(\.group) == [terminal])
-        #expect(abs(meter.use()[0].amount - 1) < 1e-9)
+        meter.add(spent([key(1): 0]), groups: [key(1): chrome], at: 0)
+        meter.add(spent([key(1): 0, key(2): 0]), groups: [key(2): terminal], at: 2)
+        meter.add(spent([key(1): 0, key(2): 2_000_000_000]), groups: [:], at: 4)
+        #expect(meter.use(.power, floor: 0.05).map(\.group) == [terminal])
+        #expect(abs(meter.use(.power)[0].amount - 1) < 1e-9)
     }
 
     @Test func aReusedPidIsANewProcess() {
         var meter = AppUseMeter()
-        meter.add([key(7, 1): 9_000_000_000], groups: [key(7, 1): chrome], at: 0)
+        meter.add(spent([key(7, 1): 9_000_000_000]), groups: [key(7, 1): chrome], at: 0)
         // The pid now belongs to a new process with a small counter: no negative or huge watts.
-        meter.add([key(7, 2): 1_000_000_000], groups: [key(7, 2): terminal], at: 2)
-        #expect(meter.use().isEmpty)
+        meter.add(spent([key(7, 2): 1_000_000_000]), groups: [key(7, 2): terminal], at: 2)
+        #expect(meter.use(.power).isEmpty)
         #expect(meter.ungrouped([key(7, 1)]) == [key(7, 1)])
     }
 
     @Test func idleAppsAreLeftOut() {
         var meter = AppUseMeter()
-        meter.add([key(1): 0, key(2): 0], groups: [key(1): chrome, key(2): terminal], at: 0)
-        meter.add([key(1): 50_000_000, key(2): 2_000_000_000], groups: [:], at: 2)
-        #expect(meter.use(floor: 0.05).map(\.group) == [terminal])
+        meter.add(spent([key(1): 0, key(2): 0]), groups: [key(1): chrome, key(2): terminal], at: 0)
+        meter.add(spent([key(1): 50_000_000, key(2): 2_000_000_000]), groups: [:], at: 2)
+        #expect(meter.use(.power, floor: 0.05).map(\.group) == [terminal])
+    }
+
+    @Test func oneReadingGivesTheCPUAndTheMemoryToo() {
+        var meter = AppUseMeter()
+        let groups = [key(1): chrome, key(2): chrome, key(3): terminal]
+        meter.add([key(1): .init(footprint: 3), key(2): .init(footprint: 4), key(3): .init(footprint: 9)], groups: groups, at: 0)
+        // The memory is there at once.
+        #expect(meter.memory() == [.init(group: terminal, amount: 9), .init(group: chrome, amount: 7)] && meter.use(.cpu).isEmpty)
+        meter.add([key(1): .init(cpuTime: 3_000_000_000), key(3): .init(cpuTime: 1_000_000_000)], groups: [:], at: 2)
+        #expect(meter.use(.cpu).map(\.amount) == [1.5, 0.5])
     }
 }
 
-struct UseRingTests {
-    private let xcode = AppGroup.app("/Applications/Xcode.app")
-    private let chrome = AppGroup.app("/Applications/Google Chrome.app")
-    private let claude = AppGroup.app("/Applications/Claude.app")
-    private let figma = AppGroup.app("/Applications/Figma.app")
+struct AppUseTests {
+    private let xcode = AppGroup.app("/Applications/Xcode.app"), chrome = AppGroup.app("/Applications/Google Chrome.app"), claude = AppGroup.app("/Applications/Claude.app")
+    private let figma = AppGroup.app("/Applications/Figma.app"), tool = AppGroup.tool("ollama")
+    private var names: [AppGroup: String] { [xcode: "Xcode", chrome: "Chrome", claude: "Claude", figma: "Figma", tool: "ollama"] }
+    private func amounts(_ list: [(AppGroup, Double)]) -> [AppUseMeter.Amount] { list.map { .init(group: $0.0, amount: $0.1) } }
+    private func lines(_ shares: [AppUse.Share]) -> [String] { shares.map { "\($0.name) \($0.figure)" } }
 
-    private func covered(_ ring: UseRing) -> Int {
-        ring.runs.reduce(0) { $0 + $1.count } + ring.runs.count - 1
-    }
-
-    @Test func topThreeAppsAndTheRestFillTheRingInProportion() {
-        let ring = UseRing(load: 14, apps: [(xcode, 4.6), (chrome, 2.1), (claude, 1.3), (figma, 0.6)], ticks: 60)
-        #expect(ring.runs.map(\.group) == [xcode, chrome, claude, nil])
-        #expect(ring.runs.map(\.count) == [19, 9, 5, 24])
-        #expect(ring.runs.map(\.start) == [0, 20, 30, 36])
-        #expect(abs(ring.runs[3].amount - 6) < 1e-9)
-        #expect(covered(ring) == 60)
-    }
-
-    @Test func aSmallAppStillGetsOneTickAtTrueScale() {
-        let ring = UseRing(load: 40, apps: [(xcode, 31), (chrome, 1.5), (claude, 0.2)], ticks: 60)
-        #expect(ring.runs.map(\.group) == [xcode, chrome, claude, nil])
-        #expect(ring.runs.map(\.count) == [44, 2, 1, 10])
-        #expect(ring.runs.map(\.start) == [0, 45, 48, 50])
-        #expect(abs(ring.runs[3].amount - 7.3) < 1e-9)
-        #expect(covered(ring) == 60)
-    }
-
-    /// Measured on a quiet Mac: 11W in all, the apps' CPU well under a watt.
-    @Test func aQuietMacIsAFewAppTicksAndTheScreenAndSystem() {
-        let ring = UseRing(load: 11.07, apps: [(claude, 0.34), (.system, 0.2), (chrome, 0.07)], ticks: 60)
-        #expect(ring.runs.map(\.group) == [claude, chrome, nil])
-        #expect(ring.runs.map(\.count) == [2, 1, 55])
-        #expect(abs(ring.runs[2].amount - 10.66) < 1e-9)
-        #expect(covered(ring) == 60)
-    }
-
-    @Test func appsAboveTheTotalShareTheRingWithNoRest() {
-        let ring = UseRing(load: 5, apps: [(xcode, 4), (chrome, 2)], ticks: 60)
-        #expect(ring.runs.map(\.group) == [xcode, chrome])
-        #expect(ring.runs.map(\.count) == [39, 20])
-        #expect(covered(ring) == 60)
-    }
-
-    @Test func nothingMeasuredYetIsAllRest() {
-        let ring = UseRing(load: 9, apps: [], ticks: 60)
-        #expect(ring.runs == [UseRing.Run(group: nil, amount: 9, start: 0, count: 60)])
-        #expect(UseRing(load: 0, apps: [], ticks: 60).runs.count == 1)
-    }
-}
-
-struct CPUUseTests {
-    private let xcode = AppGroup.app("/Applications/Xcode.app")
-    private let chrome = AppGroup.app("/Applications/Google Chrome.app")
-
-    @Test func theFiguresAddUpToTheMacs() {
+    @Test func theCPUFiguresAddUpToTheMacs() {
         // 1.84 and 0.93 of ten cores are 18% and 9% of the Mac; 0.04 is 0.4%.
-        let ring = AppUse.cpuRing(percent: 38, apps: [(xcode, 1.84), (.system, 1.2), (chrome, 0.93), (.tool("ollama"), 0.04)], cores: 10)
-        #expect(ring.runs.map(\.group) == [xcode, chrome, .tool("ollama"), nil])
-        #expect(ring.runs.map(\.amount).map { ($0 * 10).rounded() / 10 } == [18, 9, 0.4, 10.6])
-        #expect(ring.runs.reduce(0) { $0 + $1.count } + ring.runs.count - 1 == UseScale.ticks)
-        // Nothing to show of it: it is in the rest.
-        #expect(AppUse.cpuRing(percent: 5, apps: [(xcode, 0.004)], cores: 10).runs.map(\.group) == [nil])
+        let use = AppUse(cores: amounts([(xcode, 1.84), (.system, 1.2), (chrome, 0.93), (tool, 0.04)]), names: names)
+        #expect(lines(use.cpu(of: 38, cores: 10)) == ["Xcode 18", "Chrome 9", "ollama 0.4", "其他 11"])
+        #expect(abs(use.cpu(of: 38, cores: 10).reduce(0) { $0 + $1.share } - 0.38) < 1e-9)
+        // What would show as nothing is in the rest.
+        #expect(lines(AppUse(cores: amounts([(xcode, 0.004)]), names: names).cpu(of: 5, cores: 10)) == ["其他 5"])
+        // Not measured yet.
+        #expect(AppUse().cpu(of: 38, cores: 10).isEmpty)
     }
 
-    @Test func percentsHaveADecimalBelowOneAndWattsBelowTen() {
-        let ring = UseRing(load: 38, apps: [(xcode, 4.6)], ticks: UseScale.ticks)
-        #expect(AppUse(measure: .percent, ring: ring, names: [:]).figure(4.6) == "5")
-        #expect([0, 0.4, 0.97].map(AppUse(measure: .percent, ring: ring, names: [:]).figure) == ["0", "0.4", "1"])
-        #expect(AppUse(measure: .watts, ring: ring, names: [:]).figure(4.6) == "4.6")
-        #expect(AppUse(measure: .watts, ring: ring, names: [:]).figure(31.2) == "31")
+    @Test func thePowerIsTheThreeHighestAndTheRest() {
+        let use = AppUse(watts: amounts([(xcode, 4.6), (chrome, 2.1), (claude, 1.3), (figma, 0.6)]), names: names)
+        #expect(lines(use.power(of: 14)) == ["Xcode 4.6", "Chrome 2.1", "Claude 1.3", "其他 6"])
+        // More than the Mac's own figure for a moment: no rest, and the strips share the whole.
+        let over = use.power(of: 5)
+        #expect(over.count == 3 && !over.contains(where: \.isRest) && abs(over.reduce(0) { $0 + $1.share } - 1) < 1e-9)
     }
 
-    /// The kernel's CPU times come in its own clock ticks, not nanoseconds.
-    @Test func cpuTimeIsInNanoseconds() throws {
-        func own() throws -> UInt64 { try #require(ProcessUseReader.counts(.cpuTime).first { $0.key.pid == getpid() }?.value) }
-        let before = try own(), start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-        while clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start < 200_000_000 {}
-        // Other threads of the test host add some.
-        #expect((190_000_000...2_000_000_000).contains(try own() - before))
+    @Test func theMemoryIsTheFourThatHoldMostWithNoRest() {
+        let gigabyte = Double(1 << 30)
+        let use = AppUse(bytes: amounts([(.system, 20), (chrome, 13.8), (xcode, 9.2), (figma, 4.1), (claude, 1.26), (tool, 0.4)].map { ($0.0, $0.1 * gigabyte) }), names: names)
+        let shares = use.memory(of: 48 << 30)
+        #expect(lines(shares) == ["Chrome 14", "Xcode 9.2", "Figma 4.1", "Claude 1.3"] && abs(shares[0].share - 13.8 / 48) < 1e-9)
     }
 }
 
 struct ProcessUseReaderTests {
-    @Test func readsThisProcessAndPlacesItInsideTheApp() throws {
-        for measure in [ProcessUseReader.Measure.energy, .cpuTime] {
-            #expect(ProcessUseReader.counts(measure).keys.contains { $0.pid == getpid() })
+    /// The kernel's CPU times come in its own clock ticks, not nanoseconds.
+    @Test func cpuTimeIsInNanoseconds() throws {
+        /// Seconds, as the system counts them for this process.
+        func system() -> Double {
+            var usage = rusage()
+            getrusage(RUSAGE_SELF, &usage)
+            return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
         }
+        let before = system(), own = try #require(ProcessUseReader.uses().first { $0.key.pid == getpid() }?.value.cpuTime), after = system()
+        #expect((before - 0.01...after + 0.01).contains(Double(own) / 1e9))
+    }
+
+    @Test func readsThisProcessAndPlacesItInsideTheApp() throws {
+        let own = try #require(ProcessUseReader.uses().first { $0.key.pid == getpid() }?.value)
+        #expect(own.cpuTime > 0 && own.footprint > 1 << 20)
         let facts = try #require(ProcessUseReader.facts(of: getpid()))
         #expect(AppGrouping.outermostApp(in: facts.path)?.hasSuffix("Wadang.app") == true)
     }

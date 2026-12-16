@@ -220,7 +220,7 @@ struct QuotaTextTests {
     }
 
     @Test func windowNames() {
-        #expect(QuotaText.windowName(h5) == "五小时")
+        #expect(QuotaText.windowName(h5) == "5 小时")
         #expect(QuotaText.windowName(week) == "每周")
         #expect(QuotaText.windowName(86400) == "每天")
         #expect(QuotaText.windowName(30 * 86400) == "30 天")
@@ -232,8 +232,8 @@ struct QuotaTextTests {
         #expect(QuotaText.note(gemini, now: now) == "每周 · 3 天 22 小时后回满")
         // Every state says which window first.
         #expect(QuotaText.note(DesignReadings.win(week, 1, 340_200), now: now) == "每周 · 已满")
-        #expect(QuotaText.note(DesignReadings.win(h5, 1, nil), now: now) == "五小时 · 已满")
-        #expect(QuotaText.note(DesignReadings.win(h5, 0, 5400), now: now) == "五小时 · 1 小时 30 分后回满")
+        #expect(QuotaText.note(DesignReadings.win(h5, 1, nil), now: now) == "5 小时 · 已满")
+        #expect(QuotaText.note(DesignReadings.win(h5, 0, 5400), now: now) == "5 小时 · 1 小时 30 分后回满")
     }
 
     @Test func percentsAndAges() {
@@ -268,7 +268,7 @@ struct QuotaBoardTests {
     @Test func aProviderTurnsIntoItsWindowsAndSubQuotas() throws {
         let board = QuotaBoard(readings: DesignReadings.readings(), now: now)
         let claude = try #require(board.parts[.claude])
-        #expect(claude.map(\.name) == ["五小时", "每周", "每周 Fable"])
+        #expect(claude.map(\.name) == ["5 小时", "每周", "每周 Fable"])
         #expect(claude.map { $0.window.map { ($0.remaining * 100).rounded() } } == [90, 89, 100])
         // Antigravity has no quota of its own: its models, each by its tightest window.
         let antigravity = try #require(board.parts[.antigravity])
@@ -312,20 +312,18 @@ struct QuotaBoardTests {
         readings[.claude] = QuotaReading(quota: claude, readAt: now)
         let board = QuotaBoard(readings: readings, now: now)
         #expect(board.segments[0].window?.length == h5)
-        #expect(board.segments[0].note == "五小时 · 1 小时 30 分后回满")
+        #expect(board.segments[0].note == "5 小时 · 1 小时 30 分后回满")
         #expect(left(board)[0] == 0)
     }
 }
 
-struct QuotaScaleTests {
+struct TightestQuotaTests {
     let now = DesignReadings.now
 
     private func segment(_ left: Double?, pace: Double? = nil, stale: Bool = false) -> QuotaBoard.Segment {
         let window = left.map { QuotaWindow(length: week, remaining: $0, resetsAt: pace.map { now.addingTimeInterval($0 * week) }) }
         return .init(name: "", window: window, stale: stale, note: "")
     }
-    private func icon(_ segments: QuotaBoard.Segment...) -> MenuBarIcon.Tile { .quota(segments, now: now) }
-    private func lit(_ tile: MenuBarIcon.Tile) -> Int { tile.rays.count { $0 == .lit } }
 
     @Test func oneStandsForAllWhereThereIsRoomForOne() {
         func tightest(_ segments: QuotaBoard.Segment...) -> Double? { QuotaBoard.tightest(segments, at: now)?.window?.remaining }
@@ -336,31 +334,6 @@ struct QuotaScaleTests {
         #expect(tightest(segment(0.1, pace: 0.9, stale: true), segment(0.8, pace: 0.2)) == 0.8)
         #expect(tightest(segment(0.1, pace: 0.9, stale: true), segment(nil)) == 0.1)
         #expect(tightest(segment(nil), segment(nil)) == nil)
-    }
-
-    @Test func anythingLeftLightsATick() {
-        #expect([0.01, 0.5, 1].map { lit(icon(segment($0))) } == [1, 7, 13])
-        #expect(lit(icon(segment(0))) == 0)
-        let scale = QuotaGauge.Scale(count: 1)
-        func ticks(_ left: Double) -> Int { scale.lit(segment(left).window!) }
-        #expect(ticks(0) == 0 && ticks(0.01) == 1 && ticks(1) == scale.steps + 1)
-    }
-
-    @Test func accentWhenBehindOrUsedUpAndNeverFromAnOldReading() {
-        func accents(_ tile: MenuBarIcon.Tile) -> [Bool] { [tile.raysAccent, tile.signAccent] }
-        #expect(accents(icon(segment(0.18, pace: 0.45))) == [true, false])
-        #expect(accents(icon(segment(0, pace: 0.45))) == [false, true])
-        #expect(accents(icon(segment(0.48, pace: 0.45))) == [false, false])
-        #expect(accents(icon(segment(0.18, pace: 0.45, stale: true), segment(0, pace: 0.45, stale: true))) == [false, false])
-        #expect(icon(segment(nil)) == MenuBarIcon.Tile(sign: .sparkle, isFaint: true))
-    }
-
-    @Test func thePanelsPartsFillTheScale() {
-        for count in 1...5 {
-            let scale = QuotaGauge.Scale(count: count)
-            #expect(abs(scale.start(count - 1) + scale.span - 130) < 1e-9)
-            #expect((3.2...4.8).contains(scale.span / Double(scale.steps)))
-        }
     }
 }
 
@@ -409,6 +382,16 @@ struct QuotaLedgerTests {
         #expect(ledger.readings.isEmpty)
         ledger.apply(.read(ProviderQuota(provider: .codex, own: nil, parts: [])), for: .codex, at: now)
         #expect(ledger.readings.isEmpty)
+    }
+
+    @Test func onlyOneThatIsNotThereIsAbsent() {
+        var ledger = QuotaLedger()
+        // A failed first reading is no sign of that.
+        ledger.apply(.failed, for: .claude, at: now)
+        ledger.apply(.unavailable, for: .codex, at: now)
+        #expect(ledger.absent == [.codex])
+        ledger.apply(.read(DesignReadings.codex), for: .codex, at: now)
+        #expect(ledger.absent.isEmpty)
     }
 }
 

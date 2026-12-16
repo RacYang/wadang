@@ -114,6 +114,12 @@ struct LabelTests {
         #expect(status(sample()).label == .insufficientPower)
     }
 
+    /// Its picture says it already: the word is only for VoiceOver.
+    @Test func theStateIsSpokenButNotWritten() {
+        let list = PanelList.battery(status(sample(batteryPower: 0, percent: 80)), use: nil)
+        #expect(list.note == nil && list.spokenTitle.contains("暂停充电"))
+    }
+
     @Test func batteryStates() {
         let drain = UInt64(bitPattern: -9000)
         #expect(status(sample(batteryPower: drain, connected: false, percent: 63)).label == nil)
@@ -138,121 +144,6 @@ struct LabelTests {
     @Test func fullFlagNeedsThePlug() {
         let drain = UInt64(bitPattern: -9000)
         #expect(status(full(sample(batteryPower: drain, connected: false, percent: 100))).label == nil)
-    }
-}
-
-@MainActor
-struct ChargeTicksTests {
-    private func count(_ look: ChargeTicks.Look, _ status: BatteryStatus, of ticks: Int = 51) -> Int {
-        ChargeTicks.looks(status, count: ticks).count { $0 == look }
-    }
-
-    @Test func litToTheChargeWithTheHalfHoursChangeApart() {
-        // 19 W into 69 Wh is 13.7% in half an hour: 42% becomes 55%.
-        let looks = ChargeTicks.looks(status(sample(batteryPower: 19000, percent: 42)), count: 51)
-        #expect(looks == (0..<51).map { $0 <= 21 ? .lit : $0 <= 27 ? .changing : .unlit })
-        // Draining, what will be gone is taken from the lit end.
-        let draining = status(sample(batteryPower: UInt64(bitPattern: -14000), connected: false, percent: 62))
-        #expect(count(.lit, draining) == 26 && count(.changing, draining) == 6)
-    }
-
-    @Test func aTrickleStillChangesOneTick() {
-        let charging = ChargeTicks.looks(status(sample(batteryPower: 1500, percent: 50)), count: 11)
-        #expect(charging.firstIndex(of: .changing) == 6 && charging.count { $0 == .changing } == 1)
-        let draining = ChargeTicks.looks(status(sample(batteryPower: UInt64(bitPattern: -1500), connected: false, percent: 55)), count: 11)
-        #expect(draining.firstIndex(of: .changing) == 5 && draining.count { $0 == .changing } == 1)
-    }
-
-    @Test func nothingChangesWithoutPower() {
-        #expect(count(.changing, status(sample(batteryPower: 0, percent: 80))) == 0)
-        #expect(count(.lit, status(sample(batteryPower: 0, percent: 100))) == 51)
-        // Full and still topping up: no tick is left to light.
-        #expect(count(.changing, status(sample(batteryPower: 2000, percent: 100))) == 0)
-    }
-}
-
-@MainActor
-struct BatteryIconTests {
-    private func icon(_ props: [String: Any]) -> MenuBarIcon.Tile { .battery(status(props)) }
-    private func usesAccent(_ tile: MenuBarIcon.Tile) -> Bool { MenuBarIcon(parts: [.time("14:32"), .tile(tile)]).usesAccent }
-
-    @Test func onBatteryItShowsABatteryAndPluggedInThePlug() {
-        let battery = icon(sample(batteryPower: UInt64(bitPattern: -9000), connected: false, percent: 62))
-        // 62% of twelve steps is the seventh; 9 W takes 6.5% in half an hour, under a step, so the last one lit changes.
-        #expect(battery.sign == .battery && !battery.signAccent)
-        #expect(battery.rays == (0...12).map { $0 < 7 ? .lit : $0 == 7 ? .changing : .unlit })
-        #expect(icon(sample(batteryPower: 0, percent: 80)).sign == .plug)
-    }
-
-    @Test func accentOnlyWhenItWantsALook() {
-        // Plugged in and still draining: the plug. Low: the battery and the rays.
-        let undersupplied = icon(sample())
-        #expect(undersupplied.sign == .plug && undersupplied.signAccent && !undersupplied.raysAccent)
-        let low = icon(sample(batteryPower: UInt64(bitPattern: -9000), connected: false, percent: 8))
-        #expect(low.signAccent && low.raysAccent && usesAccent(low))
-        #expect(!usesAccent(icon(sample(batteryPower: 19000, percent: 5))))
-    }
-
-    @Test func smallPowerChangesKeepTheSameIcon() {
-        #expect(icon(sample(batteryPower: 19000, percent: 42)) == icon(sample(batteryPower: 19200, percent: 42)))
-    }
-}
-
-@MainActor
-struct RhythmTests {
-    @Test func onePulseRunsTheWholeCircuit() {
-        // Plugged in, 33W in: the pulse comes up the cable, paced by the supply.
-        let plugged = PanelRhythm(status: status(sample(batteryPower: 19008, percent: 42)))
-        #expect(plugged.fromAdapter)
-        #expect(plugged.interval.map { abs($0 - (1 + 40 / 33.227)) < 1e-9 } == true)
-        // On battery nothing comes in: the pulse starts in the ring, paced by what the Mac uses.
-        let battery = PanelRhythm(status: status(sample(batteryPower: UInt64(bitPattern: -30000), connected: false, percent: 62)))
-        #expect(!battery.fromAdapter)
-        #expect(battery.interval == 1.8)
-    }
-
-    @Test func morePowerPulsesMoreOften() {
-        #expect(PanelRhythm.interval(14) > PanelRhythm.interval(30))
-        #expect(PanelRhythm.interval(1) == 6)
-        #expect(PanelRhythm.interval(200) == 1.8)
-        // A pulse always finishes its run before the next starts.
-        #expect(PanelRhythm.interval(200) > PanelRhythm.travel)
-    }
-
-    @Test func pulseEasesAlongItsRoute() {
-        #expect(abs(PanelRhythm.arrival(0)) < 1e-12)
-        #expect(abs(PanelRhythm.arrival(1) - PanelRhythm.travel) < 1e-12)
-        #expect(abs(PanelRhythm.arrival(0.5) - PanelRhythm.travel / 2) < 1e-12)
-        // Quicker round the ring than up the cable or down the use line.
-        #expect(PanelRhythm.arrival(0.6) - PanelRhythm.arrival(0.4) < PanelRhythm.arrival(0.2) - PanelRhythm.arrival(0))
-    }
-
-    @Test func spotsFlareAsThePulseArrivesThenFade() {
-        let arrive = PanelRhythm.arrival(0.5)
-        #expect(abs(PanelRhythm.glow(at: 0.5, age: arrive) - 1) < 1e-9)
-        #expect(PanelRhythm.glow(at: 0.5, age: arrive + 1) < 0.15)
-        #expect(PanelRhythm.glow(at: 0.5, age: arrive - 0.3) < 0.01)
-    }
-
-    @Test func changingWattsNeverRestartsAPulseOnItsWay() {
-        var schedule = PulseSchedule()
-        // The first pulse leaves as the card shows.
-        schedule.advance(to: 100, interval: 3)
-        #expect(schedule.launches == [100])
-        // Power jumps mid-run: the pulse on its way keeps its start, and the next leaves at the
-        // new pace counted from it.
-        schedule.advance(to: 101, interval: 1.8)
-        #expect(schedule.launches == [100])
-        schedule.advance(to: 101.9, interval: 1.8)
-        #expect(schedule.launches == [100, 101.9])
-        // Power stops: no new pulse, the ones out finish and go.
-        schedule.advance(to: 104, interval: nil)
-        #expect(schedule.launches == [100, 101.9])
-        schedule.advance(to: 110, interval: nil)
-        #expect(schedule.launches.isEmpty)
-        // Power back: a pulse leaves at once, since the last one is long gone.
-        schedule.advance(to: 110.1, interval: 3)
-        #expect(schedule.launches == [110.1])
     }
 }
 

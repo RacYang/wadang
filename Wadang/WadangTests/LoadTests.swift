@@ -31,21 +31,12 @@ struct CPUMeterTests {
 struct LoadStatusTests {
     private func load(_ cpu: Int, _ memory: Int?, short: Bool = false) -> LoadStatus { LoadStatus(cpu: cpu, memory: memory, memoryIsShort: short) }
 
-    @Test func theTighterOneStandsForBoth() {
-        #expect(load(38, 62).tighter == .memory && load(71, 62).tighter == .cpu)
-        // What wants a look comes before what is only higher.
-        #expect(load(90, 95).tighter == .cpu && load(80, 70, short: true).tighter == .memory)
-        // Both do: the higher.
-        #expect(load(92, 96, short: true).tighter == .memory)
-        #expect(load(38, nil).tighter == .cpu)
+    @Test func theCPUStandsForBothUnlessOnlyTheMemoryIsShort() {
+        #expect(load(38, 92).shown == .cpu && load(38, 92, short: true).shown == .memory)
+        #expect(load(90, 95, short: true).shown == .cpu && load(38, nil, short: true).shown == .cpu)
     }
 
-    @Test func accentFromNinetyPercentOrWhenTheSystemSaysMemoryIsShort() {
+    @Test func itWantsALookFromNinetyPercentOrWhenTheSystemSaysMemoryIsShort() {
         #expect(!load(89, 99).cpuIsHigh && load(90, 10).needsAttention(.cpu) && load(5, 40, short: true).needsAttention(.memory))
-        let tile = MenuBarIcon.Tile.load(load(96, 62))
-        #expect(tile.raysAccent && !tile.signAccent && tile.rays.allSatisfy { $0 == .lit })
-        // Only what is drawn wants the look: here the memory, which has no figure.
-        #expect(!MenuBarIcon.Tile.load(load(20, nil, short: true)).raysAccent)
-        #expect(MenuBarIcon.Tile.load(nil) == MenuBarIcon.Tile(sign: .pulse, isFaint: true))
     }
 }

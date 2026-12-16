@@ -1,11 +1,9 @@
-// The states the design was drawn in, shared by the render tools.
-import Foundation
+// The states the design was drawn in, and how a panel is drawn with them, shared by the render tools.
+import AppKit
 
 func at(_ s: String) -> Date { try! Date(s, strategy: .iso8601) }
 /// 14:32 in Los Angeles.
 let afternoon = at("2026-12-14T22:32:00Z")
-/// 22:15 in Los Angeles.
-let night = at("2026-12-15T06:15:00Z")
 let losAngeles = TimeZone(identifier: "America/Los_Angeles")!
 
 // MARK: battery
@@ -20,12 +18,11 @@ func battery(_ percent: Int, _ watts: Double, load: Double, adapter: Double? = n
     return status
 }
 
-let onBattery = battery(62, -14, load: 14, minutes: 400, forecast: -0.05)
-let charging = battery(21, 16, load: 17, adapter: 33, minutes: 230, forecast: 0.11)
+let onBattery = battery(78, -14, load: 14, minutes: 200, forecast: -0.1)
+let charging = battery(78, 31, load: 14, adapter: 45, minutes: 42, forecast: 0.2)
 let lowBattery = battery(8, -11, load: 11, minutes: 31, forecast: -0.08)
 let undersupplied = battery(47, -34, load: 52, adapter: 18, minutes: 65, forecast: -0.12)
 let full = battery(100, 0, load: 12, adapter: 12)
-let holding = battery(80, 0, load: 12, adapter: 12)
 
 // MARK: quota
 
@@ -66,28 +63,66 @@ func board(_ readings: Readings, _ providers: [QuotaProvider] = QuotaProvider.al
     QuotaBoard(readings: readings, now: afternoon, providers: providers)
 }
 
-// MARK: power by app
+// MARK: by app
 
 let xcode = AppGroup.app("/Applications/Xcode.app"), chrome = AppGroup.app("/Applications/Google Chrome.app")
-let figma = AppGroup.app("/Applications/Figma.app")
-let appNames = [xcode: "Xcode", chrome: "Chrome", figma: "Figma"]
+let figma = AppGroup.app("/Applications/Figma.app"), slack = AppGroup.app("/Applications/Slack.app")
 
-func use(_ load: Double, _ apps: [(AppGroup, Double)]) -> AppUse {
-    AppUse(measure: .watts, ring: UseRing(load: load, apps: apps.map { (group: $0.0, amount: $0.1) }, ticks: UseScale.ticks), names: appNames)
-}
+/// `cores` of this Mac's whole CPU in percent, `watts`, and gigabytes, for each app.
+let use: AppUse = {
+    func amounts(_ list: [(AppGroup, Double)], _ unit: Double = 1) -> [AppUseMeter.Amount] { list.map { .init(group: $0.0, amount: $0.1 * unit) } }
+    return AppUse(cores: amounts([(xcode, 18), (chrome, 6), (slack, 3)], Double(ProcessInfo.processInfo.activeProcessorCount) / 100),
+                  watts: amounts([(xcode, 4.6), (chrome, 2.1), (figma, 1.3)]), bytes: amounts([(chrome, 13.8), (xcode, 9.2), (figma, 4.1), (slack, 1.3)], Double(1 << 30)),
+                  names: [xcode: "Xcode", chrome: "Chrome", figma: "Figma", slack: "Slack"])
+}()
 
 // MARK: load and network
 
 func load(_ cpu: Int, _ memory: Int?, short: Bool = false) -> LoadStatus { LoadStatus(cpu: cpu, memory: memory, memoryIsShort: short) }
 
-/// `cores` each app uses of ten.
-func cpuUse(_ percent: Int, _ apps: [(AppGroup, Double)]) -> AppUse {
-    AppUse(measure: .percent, ring: AppUse.cpuRing(percent: percent, apps: apps.map { (group: $0.0, amount: $0.1) }, cores: 10), names: appNames)
-}
-
 /// Megabytes a second.
-func online(_ down: Double, _ up: Double, _ kind: NetStatus.Link.Kind = .wifi(bars: 2), tunneled: Bool = false) -> NetStatus {
+func online(_ down: Double, _ up: Double, _ kind: NetStatus.Link.Kind = .wifi(bars: 3), tunneled: Bool = false) -> NetStatus {
     .online(.init(kind: kind, isTunneled: tunneled), down: NetSpeed(down * 1e6), up: NetSpeed(up * 1e6))
 }
 
-let easy = load(38, 62), surfing = online(12, 0.8)
+let easy = load(34, 62), short = load(38, 91, short: true), surfing = online(12, 0.8)
+
+// MARK: the panel
+
+let here = ClockFace(afternoon, zone: .fixed(losAngeles))
+
+func content(_ blocks: [Block] = Block.allCases, load: LoadStatus? = easy, use: AppUse? = use, network: NetStatus? = surfing, battery: BatteryStatus? = onBattery,
+             quota: QuotaBoard = board(enough), clock: ClockFace? = here) -> PanelContent {
+    PanelContent(faces: blocks.map { block in
+        switch block {
+        case .load: .load(load, use: use)
+        case .network: .network(network)
+        case .battery: battery.map(BlockFace.battery) ?? BlockFace(block: .battery, tone: .faint, name: "电池", spoken: "")
+        case .quota: .quota(quota, now: afternoon)
+        }
+    }, clock: clock)
+}
+
+/// Draws a panel with the little one in its seat, the card's corner at 0, 0.
+func draw(_ content: PanelContent, _ list: PanelList? = nil, isDark: Bool, in ctx: CGContext) {
+    var content = content
+    if let list, let i = content.faces.firstIndex(where: { $0.block == list.block }) { (content.faces[i].leader, content.faces[i].opens) = (nil, nil) }
+    PanelScene(layout: content.layout, theme: .of(dark: isDark)).draw(content, list: list, in: ctx)
+    guard list == nil, let seat = content.seat else { return }
+    var stage = Stage()
+    stage.isStill = true
+    (stage.place.seat, stage.place.ledge) = (seat.middle, seat.ledge)
+    for place in content.layout.places { stage.place.windows[place.block] = CGPoint(x: place.box.midX, y: place.box.midY) }
+    for face in content.faces where face.tone == .alert { stage.trouble(face.block, true) }
+    stage.comeDown()
+    ctx.saveGState()
+    ctx.clip(to: CGRect(x: 0, y: -100, width: 1000, height: 100 + seat.ledge))
+    XiaoyuanLook.draw(stage.frame.face, in: ctx)
+    ctx.restoreGState()
+}
+
+func write(_ image: CGImage, _ name: String) {
+    let out = CommandLine.arguments[1] + "/\(name).png"
+    try! NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
+    print(out)
+}

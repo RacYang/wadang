@@ -1,21 +1,13 @@
 import Darwin
 import Foundation
 
-/// Reads every process's cumulative CPU energy or CPU time with `proc_pid_rusage` (public, no root).
-/// Only the user's own processes can be read; root processes (WindowServer, kernel_task, system
-/// daemons) fail and are skipped, so their use stays in the rest of the Mac's. Needs the app outside
+/// Reads what every process has used and holds with `proc_pid_rusage` (public, no root): one read
+/// gives the CPU time, the energy and the memory. Only the user's own processes can be read; root
+/// processes (WindowServer, kernel_task, system daemons) fail and are skipped. Needs the app outside
 /// the App Sandbox, which refuses `proc_pid_rusage` on any other process.
 nonisolated enum ProcessUseReader {
-    enum Measure: Sendable {
-        /// Nanojoules the CPU spent; zero where the hardware does not report it.
-        case energy
-        /// Nanoseconds on the CPU, all cores together.
-        case cpuTime
-    }
-
-    /// What each readable process has used since it started.
-    static func counts(_ measure: Measure) -> [ProcessKey: UInt64] {
-        var result: [ProcessKey: UInt64] = [:]
+    static func uses() -> [ProcessKey: ProcessUse] {
+        var result: [ProcessKey: ProcessUse] = [:]
         for pid in pids() {
             var info = rusage_info_v6()
             let status = withUnsafeMutablePointer(to: &info) {
@@ -24,10 +16,8 @@ nonisolated enum ProcessUseReader {
                 }
             }
             guard status == 0 else { continue }
-            result[ProcessKey(pid: pid, start: info.ri_proc_start_abstime)] = switch measure {
-            case .energy: info.ri_energy_nj
-            case .cpuTime: nanoseconds(info.ri_user_time &+ info.ri_system_time)
-            }
+            result[ProcessKey(pid: pid, start: info.ri_proc_start_abstime)] = ProcessUse(
+                cpuTime: nanoseconds(info.ri_user_time &+ info.ri_system_time), energy: info.ri_energy_nj, footprint: info.ri_phys_footprint)
         }
         return result
     }

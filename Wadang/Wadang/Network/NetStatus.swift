@@ -1,23 +1,28 @@
 import Foundation
 
-/// A speed as it is shown: whole KB/s below 1 MB/s, tenths of a MB/s below 10, whole MB/s above.
-/// Decimal units, as in Activity Monitor.
+/// A speed as it is shown: whole KB/s below 1 MB/s, then in MB/s and from 1000 of those in GB/s,
+/// tenths below 10 and whole above. Decimal units, as in Activity Monitor.
 nonisolated struct NetSpeed: Equatable, Sendable {
     /// Rounded to what is shown, so a speed only changes when its figure does.
     let bytesPerSecond: Double
 
     init(_ bytesPerSecond: Double) {
         let b = max(0, bytesPerSecond), kilobytes = (b / 1e3).rounded()
-        self.bytesPerSecond = kilobytes < 1000 ? kilobytes * 1e3 : (b / 1e5).rounded() < 100 ? (b / 1e5).rounded() * 1e5 : (b / 1e6).rounded() * 1e6
+        guard kilobytes >= 1000 else { self.bytesPerSecond = kilobytes * 1e3; return }
+        let unit = (b / 1e6).rounded() < 1000 ? 1e6 : 1e9, tenths = (b / unit * 10).rounded()
+        self.bytesPerSecond = tenths < 100 ? tenths / 10 * unit : (b / unit).rounded() * unit
     }
 
+    private var scale: (size: Double, unit: String) {
+        bytesPerSecond < 1e6 ? (1e3, "KB/s") : bytesPerSecond < 1e9 ? (1e6, "MB/s") : (1e9, "GB/s")
+    }
     var figure: String {
-        let megabytes = bytesPerSecond / 1e6
-        return megabytes < 1 ? "\(Int((bytesPerSecond / 1e3).rounded()))" : megabytes < 10 ? String(format: "%.1f", megabytes) : "\(Int(megabytes.rounded()))"
+        let amount = bytesPerSecond / scale.size
+        return scale.size == 1e3 || amount >= 10 ? "\(Int(amount.rounded()))" : String(format: "%.1f", amount)
     }
-    var unit: String { bytesPerSecond < 1e6 ? "KB/s" : "MB/s" }
+    var unit: String { scale.unit }
 
-    /// Its place on the dial, 0 to 1: each tenfold is as long as the next, from 10 KB/s to 1 GB/s.
+    /// Its place on the window's scale, 0 to 1: each tenfold is as high as the next, from 10 KB/s to 1 GB/s.
     var share: Double { Self.share(bytesPerSecond) }
     static func share(_ bytesPerSecond: Double) -> Double { min(1, max(0, (log10(max(bytesPerSecond, 1)) - 4) / 5)) }
 }
@@ -106,15 +111,13 @@ nonisolated struct NetMeter: Sendable {
 }
 
 nonisolated enum NetText {
-    /// `withRoute` says whether it goes through a VPN or a proxy: for the panel, as the proxy setting
-    /// is only read while that is open. The menu bar does not show it either.
-    static func accessibility(_ status: NetStatus?, withRoute: Bool) -> String {
+    static func accessibility(_ status: NetStatus?) -> String {
         switch status {
         case nil: return "网络"
         case .offline: return "网络：没有连接"
         case .online(let link, let down, let up):
             let kind = link.kind == .wired ? "有线" : "Wi-Fi"
-            return "网络：\(kind)\(withRoute && link.isTunneled ? "，经代理或 VPN" : "")，下行 \(down.figure) \(down.unit)，上行 \(up.figure) \(up.unit)"
+            return "网络：\(kind)\(link.isTunneled ? "，经代理或 VPN" : "")，下行 \(down.figure) \(down.unit)，上行 \(up.figure) \(up.unit)"
         }
     }
 }

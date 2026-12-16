@@ -4,27 +4,34 @@ import Foundation
 /// it ages); a provider found not installed or signed out is dropped.
 nonisolated struct QuotaLedger: Equatable, Sendable {
     private(set) var readings: [QuotaProvider: QuotaReading] = [:]
+    /// Found not installed or signed out when last asked. A refresh that failed says nothing of that.
+    private(set) var absent: Set<QuotaProvider> = []
 
     /// Forgets the providers no longer shown.
     mutating func keep(_ providers: [QuotaProvider]) {
         readings = readings.filter { providers.contains($0.key) }
+        absent.formIntersection(providers)
     }
 
     mutating func apply(_ outcome: QuotaOutcome, for provider: QuotaProvider, at now: Date) {
         switch outcome {
-        case .read(let quota): readings[provider] = quota.isEmpty ? nil : QuotaReading(quota: quota, readAt: now)
-        case .unavailable: readings[provider] = nil
+        case .read(let quota):
+            readings[provider] = quota.isEmpty ? nil : QuotaReading(quota: quota, readAt: now)
+            absent.remove(provider)
+        case .unavailable:
+            readings[provider] = nil
+            absent.insert(provider)
         case .failed: break
         }
     }
 }
 
-/// Which providers the quota item shows, saved. At least one always stays: the last one cannot be
+/// Which providers the quota shows, saved. At least one always stays: the last one cannot be
 /// taken away.
 nonisolated enum QuotaChoice {
     static let defaultsKey = "quotaProviders"
 
-    /// The saved choice in ring order; all three when nothing (or nothing known) is saved.
+    /// The saved choice in order; all three when nothing (or nothing known) is saved.
     static func load(from defaults: UserDefaults) -> [QuotaProvider] {
         let saved = Set((defaults.stringArray(forKey: defaultsKey) ?? []).compactMap(QuotaProvider.init(rawValue:)))
         let shown = QuotaProvider.allCases.filter(saved.contains)
@@ -55,7 +62,7 @@ final class QuotaMonitor {
     static let openGap: TimeInterval = 60
 
     private(set) var ledger = QuotaLedger()
-    /// The providers shown, in ring order; saved. One taken away is forgotten, one added is read at once.
+    /// The providers shown, in order; saved. One taken away is forgotten, one added is read at once.
     var providers: [QuotaProvider] {
         didSet {
             guard providers != oldValue else { return }
@@ -68,6 +75,8 @@ final class QuotaMonitor {
     var isActive = true {
         didSet { if isActive, !oldValue { refresh(olderThan: Self.openGap) } }
     }
+    /// Those chosen that are there to be read: the others are left out wherever the quota is shown.
+    var present: [QuotaProvider] { providers.filter { !ledger.absent.contains($0) } }
     /// When the last ask came back, however it went: what is shown also moves with time (a window
     /// whose reset has passed is full again), so the menu bar is redrawn then too.
     private(set) var settledAt = Date.distantPast

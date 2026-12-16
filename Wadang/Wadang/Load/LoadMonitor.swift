@@ -67,11 +67,11 @@ final class LoadMonitor {
 }
 
 extension Timer {
-    /// Every two seconds, the first time after one, so a figure that needs two readings comes soon.
+    /// Every `interval` seconds, the first time after one, so a figure that needs two readings comes soon.
     /// In the common modes, so it goes on while a menu is open.
     @MainActor
-    static func sampling(_ body: @escaping @MainActor () -> Void) -> Timer {
-        let timer = Timer(fire: Date(timeIntervalSinceNow: 1), interval: 2, repeats: true) { _ in MainActor.assumeIsolated { body() } }
+    static func sampling(every interval: TimeInterval = 2, _ body: @escaping @MainActor () -> Void) -> Timer {
+        let timer = Timer(fire: Date(timeIntervalSinceNow: 1), interval: interval, repeats: true) { _ in MainActor.assumeIsolated { body() } }
         timer.tolerance = 0.3
         RunLoop.main.add(timer, forMode: .common)
         return timer

@@ -1,53 +1,39 @@
 import Foundation
 import Observation
 
-/// CPU power or CPU time per app, while the circle that shows it is in the middle of the open panel.
-/// Otherwise it stops and costs nothing; once started, the first figures come after about a second. A sample reads every
-/// process (a few milliseconds), so it runs off the main thread, away from the panel's animation.
+/// What each app uses, while the open panel shows it. Otherwise it stops and costs nothing; once
+/// started, the memory comes at once and the CPU after about a second. A sample reads every process
+/// (a few milliseconds), so it runs off the main thread.
 @MainActor
 @Observable
 final class AppUseMonitor {
     static let interval: TimeInterval = 2
 
-    /// Watts or cores, highest first.
-    private(set) var apps: [(group: AppGroup, amount: Double)] = []
+    /// Nil until the first sample.
+    private(set) var use: AppUse?
 
-    @ObservationIgnored private let sampler: Sampler
+    @ObservationIgnored private let sampler = Sampler()
     @ObservationIgnored private var timer: Timer?
     /// Bumped on every start and stop, so a sample still in flight from an earlier opening is dropped.
     @ObservationIgnored private var generation = 0
 
-    /// Below `floor` an app is idle for the panel's purposes. Where the hardware reports no CPU
-    /// energy every app reads zero, so nothing shows.
-    init(_ measure: ProcessUseReader.Measure, floor: Double) {
-        sampler = Sampler(measure: measure, floor: floor)
+    var isRunning: Bool {
+        get { timer != nil }
+        set {
+            guard newValue != isRunning else { return }
+            newValue ? start() : stop()
+        }
     }
 
-    var isRunning: Bool { timer != nil }
-
-    func start() {
-        stop()
-        apps = []
+    private func start() {
+        use = nil
         sampler.reset()
         sample()
-        // A quick second sample gives figures soon after opening; then the regular pace.
-        let first = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.sample()
-                let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.sample() }
-                }
-                timer.tolerance = 0.5
-                RunLoop.main.add(timer, forMode: .common)
-                self.timer = timer
-            }
-        }
-        RunLoop.main.add(first, forMode: .common)
-        timer = first
+        // A second one soon after, so the figures that need two come soon; then the regular pace.
+        timer = .sampling(every: Self.interval) { [weak self] in self?.sample() }
     }
 
-    func stop() {
+    private func stop() {
         timer?.invalidate()
         timer = nil
         generation += 1
@@ -58,7 +44,9 @@ final class AppUseMonitor {
         sampler.sample { [weak self] result in
             Task { @MainActor in
                 guard let self, self.generation == generation else { return }
-                self.apps = result
+                var use = result
+                for group in Set((use.cores.prefix(8) + use.watts.prefix(8) + use.bytes.prefix(8)).map(\.group)) { use.names[group] = AppLabel.name(group) }
+                if use != self.use { self.use = use }
             }
         }
     }
@@ -66,22 +54,16 @@ final class AppUseMonitor {
     /// Owns the meter; touched only on its serial queue.
     nonisolated private final class Sampler: @unchecked Sendable {
         private let queue = DispatchQueue(label: "app.racoo.Wadang.appUse", qos: .utility)
-        private let measure: ProcessUseReader.Measure
-        private let floor: Double
         private var meter = AppUseMeter()
-
-        init(measure: ProcessUseReader.Measure, floor: Double) {
-            (self.measure, self.floor) = (measure, floor)
-        }
 
         func reset() {
             queue.async { self.meter.reset() }
         }
 
-        func sample(done: @escaping @Sendable ([(group: AppGroup, amount: Double)]) -> Void) {
+        func sample(done: @escaping @Sendable (AppUse) -> Void) {
             queue.async {
                 let time = ProcessInfo.processInfo.systemUptime
-                let counts = ProcessUseReader.counts(self.measure)
+                let uses = ProcessUseReader.uses()
                 var facts: [Int32: ProcessFacts?] = [:]
                 let lookup: (Int32) -> ProcessFacts? = { pid in
                     if let known = facts[pid] { return known }
@@ -90,11 +72,12 @@ final class AppUseMonitor {
                     return read
                 }
                 var groups: [ProcessKey: AppGroup] = [:]
-                for key in self.meter.ungrouped(counts.keys) {
+                for key in self.meter.ungrouped(uses.keys) {
                     groups[key] = AppGrouping.group(of: key.pid, facts: lookup)
                 }
-                self.meter.add(counts, groups: groups, at: time)
-                done(self.meter.use(floor: self.floor))
+                self.meter.add(uses, groups: groups, at: time)
+                // An app under a twentieth of a watt is idle.
+                done(AppUse(cores: self.meter.use(.cpu), watts: self.meter.use(.power, floor: 0.05), bytes: self.meter.memory()))
             }
         }
     }

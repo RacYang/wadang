@@ -131,34 +131,3 @@ struct ClockZoneCatalogTests {
         #expect(offsets == offsets.sorted())
     }
 }
-
-struct DaylightTests {
-    private let here = GeoPoint(latitude: 34.05, longitude: -118.24), zone = TimeZone(identifier: "America/Los_Angeles")!
-
-    private func day(_ iso: String, _ place: GeoPoint?) throws -> Daylight {
-        Daylight(now: try Date(iso, strategy: .iso8601), zone: zone, place: place)
-    }
-
-    @Test func aWinterDayHasANightAtEitherEnd() throws {
-        // Los Angeles, December 14: sunrise 06:49, sunset 16:45.
-        let day = try day("2026-12-14T22:32:00Z", here), nights = try #require(day.nights)
-        #expect(abs(day.hour - 14.533) < 0.01)
-        #expect(nights.count == 2 && nights[0].lowerBound == 0 && nights[1].upperBound == 24)
-        #expect(abs(nights[0].upperBound - 6.82) < 0.1 && abs(nights[1].lowerBound - 16.75) < 0.1)
-        #expect(day.days == [nights[0].upperBound...nights[1].lowerBound])
-    }
-
-    @Test func noSunWithoutACityAndNoEndOfDayAtThePole() throws {
-        let none = try day("2026-12-14T22:32:00Z", nil)
-        #expect(none.nights == nil && none.days == nil)
-        let pole = GeoPoint(latitude: 78.2, longitude: -118)
-        #expect(try day("2026-12-21T12:00:00Z", pole).nights == [0...24])
-        #expect(try day("2026-06-21T12:00:00Z", pole).nights == [])
-        #expect(try day("2026-06-21T12:00:00Z", pole).days == [0...24])
-    }
-
-    @Test func theHourIsTheClocksOnADaylightSavingSwitch() throws {
-        // 12:00 after springing forward on March 14, 2027 is 11 hours from midnight.
-        #expect(try day("2027-03-14T19:00:00Z", here).hour == 12)
-    }
-}
