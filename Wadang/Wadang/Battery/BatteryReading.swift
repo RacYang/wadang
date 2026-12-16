@@ -1,5 +1,21 @@
 import Foundation
 
+/// Power added up once a second.
+nonisolated struct PowerTally: Equatable, Sendable {
+    var milliwattSeconds: Int
+    var seconds: Int
+
+    static func + (a: PowerTally, b: PowerTally) -> PowerTally {
+        PowerTally(milliwattSeconds: a.milliwattSeconds + b.milliwattSeconds, seconds: a.seconds + b.seconds)
+    }
+
+    /// The mean in watts since an earlier tally.
+    func mean(since earlier: PowerTally) -> Double? {
+        let seconds = seconds - earlier.seconds
+        return seconds > 0 ? Double(milliwattSeconds - earlier.milliwattSeconds) / Double(seconds) / 1000 : nil
+    }
+}
+
 /// One snapshot of the battery and power path, in watts and fractions.
 /// Built from AppleSmartBattery registry keys by `BatteryReading.parse`.
 nonisolated struct BatteryReading: Equatable, Sendable {
@@ -19,12 +35,19 @@ nonisolated struct BatteryReading: Equatable, Sendable {
     var currentEnergyWh: Double?
     /// System estimate of minutes until full; `nil` when the system has none.
     var systemMinutesToFull: Int?
+    /// The system means to charge: it has not stopped at a charge limit, or because the battery is full.
+    var isCharging = false
+    /// When the system last renewed the figures, in its own seconds. It does so once a minute, and
+    /// the powers above are those of that one moment.
+    var updatedAt: Int?
+    /// What the system has added up second by second since the Mac started; `nil` when it does not say.
+    var battery: PowerTally?, load: PowerTally?, adapter: PowerTally?
 
     /// Registry keys `parse` reads. The reader fetches only these.
     static let registryKeys = [
         "CurrentCapacity", "ExternalConnected", "FullyCharged", "Voltage",
         "AppleRawCurrentCapacity", "AppleRawMaxCapacity", "AvgTimeToFull",
-        "PowerTelemetryData", "BatteryData",
+        "PowerTelemetryData", "BatteryData", "IsCharging", "UpdateTime",
     ]
 
     /// Parses registry values. Returns `nil` when not even the charge percentage is present.
@@ -47,6 +70,14 @@ nonisolated struct BatteryReading: Equatable, Sendable {
 
         let toFull = int(props["AvgTimeToFull"]).flatMap { $0 > 0 && $0 < 65535 ? $0 : nil }
 
+        func tally(_ sum: String, _ count: String) -> PowerTally? {
+            guard let sum = int(telemetry?[sum]), let count = int(telemetry?[count]) else { return nil }
+            return PowerTally(milliwattSeconds: sum, seconds: count)
+        }
+        // Seconds of charging and of discharging are added up apart, the latter below zero.
+        let into = tally("AccumulatedBatteryPower", "BatteryPowerAccumulatorCount")
+        let out = tally("AccumulatedBatteryDischarge", "BatteryDischargeAccumulatorCount")
+
         return BatteryReading(
             percent: max(0, min(100, percent)),
             batteryWatts: milliwatts(batteryData?["BatteryPower"]),
@@ -56,7 +87,12 @@ nonisolated struct BatteryReading: Equatable, Sendable {
             fullyCharged: bool(props["FullyCharged"]),
             fullEnergyWh: wh(maxmAh),
             currentEnergyWh: wh(curmAh),
-            systemMinutesToFull: toFull
+            systemMinutesToFull: toFull,
+            isCharging: bool(props["IsCharging"]),
+            updatedAt: int(props["UpdateTime"]),
+            battery: into.flatMap { into in out.map { into + $0 } },
+            load: tally("AccumulatedSystemLoad", "SystemLoadAccumulatorCount"),
+            adapter: tally("AccumulatedSystemPowerIn", "SystemPowerInAccumulatorCount")
         )
     }
 

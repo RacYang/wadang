@@ -12,8 +12,8 @@ let losAngeles = TimeZone(identifier: "America/Los_Angeles")!
 func battery(_ percent: Int, _ watts: Double, load: Double, adapter: Double? = nil, minutes: Int? = nil, forecast: Double = 0) -> BatteryStatus {
     let reading = BatteryReading(
         percent: percent, batteryWatts: watts, systemLoadWatts: load, adapterInWatts: adapter, externalConnected: adapter != nil,
-        fullyCharged: percent == 100 && adapter != nil, fullEnergyWh: 72, currentEnergyWh: 0.72 * Double(percent), systemMinutesToFull: nil)
-    var status = BatteryStatus(reading: reading, averagedBatteryWatts: watts, averagedLoad: load, averagedAdapter: adapter, lowPowerMode: false)
+        fullyCharged: percent == 100 && adapter != nil, fullEnergyWh: 72, currentEnergyWh: 0.72 * Double(percent), systemMinutesToFull: nil, isCharging: adapter != nil && percent < 100)
+    var status = BatteryStatus(reading: reading, trend: PowerTrend(battery: watts, load: load, adapter: adapter, isFalling: watts < 0, isMeasured: true), lowPowerMode: false)
     (status.minutesRemaining, status.forecast) = (minutes, forecast)
     return status
 }

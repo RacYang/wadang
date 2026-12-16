@@ -2,7 +2,8 @@ import Foundation
 import Observation
 import os
 
-/// Polls the battery every two seconds and publishes the derived status.
+/// Looks at the battery every two seconds, for the plug and for the system's next update, and
+/// publishes the derived status.
 @MainActor
 @Observable
 final class BatteryMonitor {
@@ -12,7 +13,7 @@ final class BatteryMonitor {
     private(set) var reading: BatteryReading?
     private(set) var status: BatteryStatus?
 
-    @ObservationIgnored private var averager = PowerAverager()
+    @ObservationIgnored private var history = PowerHistory()
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var powerStateObserver: NSObjectProtocol?
 
@@ -39,18 +40,9 @@ final class BatteryMonitor {
             status = nil
             return
         }
-        if let old = reading, old.externalConnected != new.externalConnected {
-            averager.reset()
-        }
-        averager.add(new, at: ProcessInfo.processInfo.systemUptime)
+        history.add(new)
         reading = new
-        let next = BatteryStatus(
-            reading: new,
-            averagedBatteryWatts: averager.battery,
-            averagedLoad: averager.load,
-            averagedAdapter: averager.adapter,
-            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled
-        )
+        let next = BatteryStatus(reading: new, trend: history.trend, lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
         if next != status {
             status = next
             Self.log.debug("""

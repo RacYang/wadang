@@ -1,13 +1,14 @@
 import Foundation
 
-/// What the icon and menu show, derived from a reading and averaged power.
+/// What the menu bar and the panel show, derived from a reading and the trend of the last minutes.
 nonisolated struct BatteryStatus: Equatable, Sendable {
     enum Flow: Equatable, Sendable {
-        /// Plugged in, energy going into the battery.
+        /// Plugged in, and the system charges the battery.
         case charging
-        /// Plugged in, battery still losing charge.
+        /// Plugged in, and the charge keeps going down though the system means to charge.
         case pluggedDraining
-        /// Plugged in, battery neither charging nor draining.
+        /// Plugged in, and the system does not charge: the battery is full or held at a limit. It may
+        /// then let the charge go down a few percent before it charges again.
         case pluggedIdle
         /// Running on battery.
         case onBattery
@@ -24,11 +25,10 @@ nonisolated struct BatteryStatus: Equatable, Sendable {
         /// Charging with less than `slowChargingWatts` going into the battery.
         case slowCharging
         case charging
-        /// Plugged in, not full, battery neither charging nor draining.
+        /// Plugged in, not full, and the system does not charge.
         case chargingPaused
     }
 
-    static let idleThresholdWatts = 1.0
     static let slowChargingWatts = 5.0
     static let lowBatteryPercent = 10
     static let forecastHours = 0.5
@@ -41,8 +41,8 @@ nonisolated struct BatteryStatus: Equatable, Sendable {
     var adapterWatts: Double?
     var lowPowerMode: Bool
     var fullyCharged: Bool
-    /// Change in charge over the forecast window, as a fraction of a full battery, clamped
-    /// so that `level + forecast` stays within 0...1. Zero when there is no meaningful flow.
+    /// Change in charge over the forecast window while it goes down, as a fraction of a full
+    /// battery, at most down to empty; otherwise zero.
     var forecast: Double
     /// Minutes until full (charging) or empty (draining), when known.
     var minutesRemaining: Int?
@@ -55,8 +55,8 @@ nonisolated struct BatteryStatus: Equatable, Sendable {
     /// Nearly empty, or still losing charge on the charger.
     var needsAttention: Bool { label == .lowBattery || isUndersupplied }
 
-    /// `nil` on battery with nothing to report, and whenever the state depends on power
-    /// readings that are missing.
+    /// `nil` on battery with nothing to report, while a burst of work takes more than the charger
+    /// gives, and whenever the state depends on power readings that are missing.
     var label: Label? {
         if flow == .onBattery, percent <= Self.lowBatteryPercent { return .lowBattery }
         if flow == .pluggedDraining { return .insufficientPower }
@@ -65,51 +65,33 @@ nonisolated struct BatteryStatus: Equatable, Sendable {
         if fullyCharged || (flow == .pluggedIdle && percent >= 100) { return .charged }
         guard let batteryWatts else { return nil }
         switch flow {
-        case .charging: return batteryWatts < Self.slowChargingWatts ? .slowCharging : .charging
+        case .charging: return batteryWatts <= 0 ? nil : batteryWatts < Self.slowChargingWatts ? .slowCharging : .charging
         case .pluggedIdle: return .chargingPaused
         case .pluggedDraining, .onBattery: return nil
         }
     }
 
-    init(reading: BatteryReading, averagedBatteryWatts: Double?, averagedLoad: Double?,
-         averagedAdapter: Double?, lowPowerMode: Bool) {
+    init(reading: BatteryReading, trend: PowerTrend, lowPowerMode: Bool) {
         percent = reading.percent
-        batteryWatts = averagedBatteryWatts
-        loadWatts = averagedLoad
-        adapterWatts = averagedAdapter
+        batteryWatts = trend.battery
+        loadWatts = trend.load
+        adapterWatts = trend.adapter
         self.lowPowerMode = lowPowerMode
         fullyCharged = reading.externalConnected && reading.fullyCharged
+        flow = !reading.externalConnected ? .onBattery : !reading.isCharging ? .pluggedIdle : trend.isFalling ? .pluggedDraining : .charging
+        (forecast, minutesRemaining) = (0, nil)
 
-        let watts = averagedBatteryWatts ?? 0
-        let moving = abs(watts) >= Self.idleThresholdWatts
-        if reading.externalConnected {
-            flow = !moving ? .pluggedIdle : (watts > 0 ? .charging : .pluggedDraining)
-        } else {
-            flow = .onBattery
-        }
-
-        let level = Double(reading.percent) / 100
-        if moving, let full = reading.fullEnergyWh, full > 0 {
-            let delta = watts * Self.forecastHours / full
-            forecast = min(max(delta, -level), 1 - level)
-        } else {
-            forecast = 0
-        }
-
-        minutesRemaining = Self.minutes(reading: reading, watts: watts, moving: moving, flow: flow)
-    }
-
-    private static func minutes(reading: BatteryReading, watts: Double, moving: Bool, flow: Flow) -> Int? {
+        let watts = trend.battery ?? 0
         switch flow {
         case .charging:
-            if let system = reading.systemMinutesToFull { return system }
-            guard let full = reading.fullEnergyWh, let current = reading.currentEnergyWh else { return nil }
-            return Int((max(0, full - current) / watts * 60).rounded())
+            // Not while more goes out than in: it would contradict the two figures next to it.
+            minutesRemaining = watts > 0 ? trend.minutesToFull : nil
         case .pluggedDraining, .onBattery:
-            guard moving, watts < 0, let current = reading.currentEnergyWh else { return nil }
-            return Int((current / -watts * 60).rounded())
+            guard trend.isMeasured, watts < 0 else { break }
+            if let full = reading.fullEnergyWh { forecast = max(watts * Self.forecastHours / full, -level) }
+            minutesRemaining = reading.currentEnergyWh.map { Int(($0 / -watts * 60).rounded()) }
         case .pluggedIdle:
-            return nil
+            break
         }
     }
 }
