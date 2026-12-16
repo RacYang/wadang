@@ -31,8 +31,8 @@ final class Xiaoyuan {
     init(bar: XiaoyuanLayers) { self.bar = bar }
 
     var isPlaying: Bool { end != nil }
-    /// Its room in the menu bar: while it moves, all it needs on the way.
-    private(set) var room: CGFloat = Stage.small
+    /// The marks' room in the menu bar: while they move, all they need on the way.
+    private(set) var room: CGFloat = 0
 
     /// What `change` does to it, from how it is now. `atOnce` skips the way there.
     func act(atOnce: Bool = false, _ change: (inout Stage) -> Void) {

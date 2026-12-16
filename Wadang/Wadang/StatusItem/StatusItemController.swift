@@ -1,8 +1,8 @@
 import AppKit
 import Observation
 
-/// The one menu bar item: the time and, left of it, the little one with a mark for each thing that
-/// wants a look. A click anywhere on it opens the panel right under it, a right-click (or ⌃-click)
+/// The one menu bar item: the time, right of it the little one, and left of it a mark for each thing
+/// that wants a look. A click anywhere on it opens the panel right under it, a right-click (or ⌃-click)
 /// its menu.
 ///
 /// What the panel shows is the app's own setting (`ModuleChoice`). The item keeps the autosave
@@ -163,7 +163,7 @@ final class StatusItemController: NSObject {
         }
         let stage = xiaoyuan.stage
         guard showsXiaoyuan, atOnce || Set(stage.troubles) != reports.shown || stage.isPlugged != isPlugged || stage.isShortOfPower != isShort
-                || stage.isKnown != isKnown || stage.isNight != isNight else { return render() }
+                || stage.isKnown != isKnown || stage.isNight != isNight || stage.place.time != MenuBarPicture.span(of: time) else { return render() }
         xiaoyuan.act(atOnce: atOnce) { stage in
             stage.turn(night: isNight)
             stage.know(isKnown)
@@ -178,7 +178,6 @@ final class StatusItemController: NSObject {
     // MARK: the picture
 
     private var time: String? { modules.contains(.clock) ? ClockText.time(sources.clock.now, in: sources.clock.zone.resolved()) : nil }
-    private var tail: CGFloat { MenuBarPicture(time: time, room: showsXiaoyuan ? Stage.small : nil).tail }
 
     private func appearanceMayHaveChanged() {
         let isDark = item.button?.effectiveAppearance.isDark
@@ -196,11 +195,11 @@ final class StatusItemController: NSObject {
         let stands = shows && !xiaoyuan.isPlaying && stage.spot == .bar
         let next = MenuBarPicture(time: time, room: shows ? xiaoyuan.room : nil, frame: stands ? stage.frame : nil,
                                   corner: stands ? CGPoint(x: stage.place.right, y: stage.place.middle) : .zero, isShortOfPower: stands && stage.isShortOfPower)
-        (view.tail, view.origin) = (next.tail, CGPoint(x: stage.place.right, y: stage.place.middle))
+        view.origin = CGPoint(x: stage.place.right, y: stage.place.middle)
         view.isHidden = !shows
         if next != picture {
             button.image = next.image()
-            if picture?.width != next.width { item.length = next.width }
+            if picture?.width != next.width { setWidth(next.width) }
             picture = next
         }
         let time = modules.contains(.clock) ? [ClockText.accessibility(clock.now, zone: clock.zone)] : []
@@ -208,6 +207,15 @@ final class StatusItemController: NSObject {
         let state = shows ? (said.isEmpty ? ["没事"] : said) + (stage.isPlugged && !stage.isShortOfPower ? ["接着电"] : []) : []
         let label = (time + state).joined(separator: "，")
         if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
+    }
+
+    /// The item grows and shrinks on its left. Given a new length AppKit moves the right end, and the
+    /// system puts it back only a frame or so later: the time would jump aside and back.
+    private func setWidth(_ width: CGFloat) {
+        let window = item.button?.window, right = window?.frame.maxX
+        item.length = width
+        guard picture != nil, let window, let right, window.frame.maxX != right else { return }
+        window.setFrameOrigin(NSPoint(x: right - window.frame.width, y: window.frame.minY))
     }
 
     /// Redraw at once when the clock is set, the system zone changes, or the Mac wakes; the minute
@@ -238,7 +246,7 @@ final class StatusItemController: NSObject {
         let top = screen.frame.maxY
         // With the panel gone it still hops from where its seat was.
         var ground = Xiaoyuan.Ground(place: xiaoyuan.stage.place, area: frame.insetBy(dx: -40, dy: -10), screenTop: top, scale: screen.backingScaleFactor, isDark: item.button?.effectiveAppearance.isDark == true)
-        ground.place.right = frame.maxX - tail
+        (ground.place.right, ground.place.time) = (frame.maxX, MenuBarPicture.span(of: time))
         ground.place.middle = top - frame.midY
         guard let (corner, content, seat) = panel.shown else { return ground }
         let size = content.layout.size

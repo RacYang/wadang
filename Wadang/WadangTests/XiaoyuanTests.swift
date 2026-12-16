@@ -4,7 +4,7 @@ import Testing
 @testable import Wadang
 
 struct StageTests {
-    private static let place = Stage.Place(right: 1250, middle: 12, seat: CGPoint(x: 1187, y: 71.2), ledge: 79.6,
+    private static let place = Stage.Place(right: 1250, time: 45, middle: 12, seat: CGPoint(x: 1187, y: 71.2), ledge: 79.6,
                                            windows: [.load: CGPoint(x: 978, y: 170), .network: CGPoint(x: 1184, y: 130), .battery: CGPoint(x: 1137, y: 260), .quota: CGPoint(x: 1237, y: 260)])
 
     private func stage(isNight: Bool = false, isStill: Bool = false, _ before: ((inout Stage) -> Void)...) -> Stage {
@@ -33,10 +33,10 @@ struct StageTests {
                 #expect(abs(time - expected) < 0.045, "\(name) \(isNight ? "at night" : "by day"): \(time), not \(expected)")
             }
         }
-        check("first", 0.55, 0.80, on(.network))
-        check("another", 0.55, 0.80, on(.quota), after: [on(.network)])
-        check("one over", 0.63, 0.88, off(.network), after: [on(.network), on(.quota)])
-        check("all over", 0.62, 0.87, off(.network), after: [on(.network)])
+        check("first", 0.58, 0.75, on(.network))
+        check("another", 0.58, 0.75, on(.quota), after: [on(.network)])
+        check("one over", 0.80, 1.05, off(.quota), after: [on(.network), on(.quota)])
+        check("all over", 0.70, 0.96, off(.network), after: [on(.network)])
         check("plugged in", 0.72, 0.75) { $0.plug(true) }
         check("unplugged", 0.72, 0.75, { $0.plug(false) }, after: [{ $0.plug(true) }])
         check("read", 0.20, 0.20, { $0.know(true) }, after: [{ $0.know(false) }])
@@ -44,26 +44,61 @@ struct StageTests {
         check("pointer on", 0.22, nil) { $0.hover(true) }
         check("pointer off", 0.50, 0.75, { $0.hover(false) }, after: [{ $0.hover(true) }])
         check("open", 0.80, nil, open)
-        check("close", 0.81, 1.26, close, after: [on(.network), open])
+        check("close", 0.68, 1.26, close, after: [on(.network), open])
         check("poke", 1.25, 1.50, { $0.poke(0.5) }, after: [open])
         check("three pokes", 2.20, 2.45, { $0.poke(0); $0.poke(0); $0.poke(0) }, after: [open])
         check("stroke", 1.10, 1.35, { $0.pet(1) }, after: [open])
     }
 
-    @Test func itsRoomIsWholePointsAndHoldsEveryMark() {
-        #expect(Stage.width([], isPlugged: false, isShortOfPower: false) == 20 && Stage.width([], isPlugged: true, isShortOfPower: false) == 26)
-        for bits in 1..<16 {
-            let blocks = Stage.order.filter { bits >> $0.rawValue & 1 == 1 }
+    /// Nothing comes between the time and it: marks are left of the time, the bolt has room anyway.
+    @Test(arguments: [45.0, 0]) func marksAreLeftOfTheTimeAndHaveRoom(time: Double) {
+        func standing(_ blocks: [Block]) -> Stage {
             var stage = stage()
+            stage.place.time = time
             for block in blocks { stage.trouble(block, true) }
             stage.run(8)
-            let frame = stage.frame
-            #expect(frame.marks.map(\.block).sorted() == blocks.sorted() && stage.room == stage.room.rounded())
-            // It is at the left end, the marks are right of it, apart, and end at the time.
-            #expect(abs(frame.face.x - Stage.small / 2 - (Self.place.right - stage.room)) < 1e-6)
-            let edges = frame.marks.sorted { $0.x < $1.x }.map { ($0.x - Mark.of($0.block, isOnPower: false).width * $0.scale / 2, $0.x + Mark.of($0.block, isOnPower: false).width * $0.scale / 2) }
-            #expect(edges[0].0 > frame.face.x + Stage.small / 2 && abs(edges.last!.1 - Self.place.right) < 1e-6)
+            return stage
+        }
+        var plugged = standing([])
+        #expect(plugged.room == 0)
+        plugged.plug(true)
+        #expect(plugged.room == (time == 0 ? Stage.boltRoom : 0))
+        let end = Self.place.right - Stage.small - time
+        for bits in 1..<16 {
+            let blocks = Stage.order.filter { bits >> $0.rawValue & 1 == 1 }, stage = standing(blocks), frame = stage.frame
+            #expect(frame.marks.map(\.block) == blocks && stage.room == stage.room.rounded())
+            #expect(frame.face.x == Self.place.right - Stage.small / 2)
+            let edges = frame.marks.map { mark in
+                let half = Mark.of(mark.block, isOnPower: false).width * mark.scale / 2
+                return (mark.x - half, mark.x + half)
+            }
+            #expect(edges[0].0 >= end - stage.room - 1e-6 && edges[0].0 < end - stage.room + 1 && edges.last!.1 < end - 1)
             for (a, b) in zip(edges, edges.dropFirst()) { #expect(b.0 > a.1) }
+        }
+    }
+
+    /// Whatever happens in the menu bar, it stays right of the time, and no mark jumps.
+    @Test func inTheMenuBarItKeepsItsPlaceAndMarksGoTheirWay() {
+        var seed: UInt64 = 11
+        func random() -> Double { seed = seed &* 16807 % 2_147_483_647; return Double(seed) / 2_147_483_647 }
+        for isNight in [false, true] {
+            var stage = stage(isNight: isNight), before = stage.frame
+            for _ in 0..<3000 {
+                switch random() {
+                case ..<0.06: stage.trouble(Stage.order[Int(random() * 4)], random() < 0.5)
+                case ..<0.07: stage.plug(random() < 0.5)
+                case ..<0.08: stage.hover(random() < 0.5)
+                default: break
+                }
+                stage.run(1 / 60)
+                let frame = stage.frame
+                #expect(frame.face.x == Self.place.right - Stage.small / 2)
+                for block in Stage.order {
+                    let a = before.marks.first { $0.block == block }, b = frame.marks.first { $0.block == block }
+                    if let a, let b { #expect(abs(a.x - b.x) < 12 && abs(a.y - b.y) < 5) } else { #expect((a ?? b)?.opacity ?? 0 < 0.2) }
+                }
+                before = frame
+            }
         }
     }
 
@@ -121,6 +156,7 @@ struct StageTests {
                 case ..<0.95: stage.plug(random() < 0.5)
                 default: stage.hover(random() < 0.5)
                 }
+                #expect(stage.held.isEmpty || stage.spot == .bar)
                 for _ in 0..<Int(random() * 30) {
                     stage.run(1 / 60)
                     #expect(stage.frame.face.y - stage.frame.face.size / 2 >= -1e-6)
@@ -135,7 +171,7 @@ struct StageTests {
                 #expect(end.isDucked ? frame.face.y - Stage.large / 2 >= Self.place.ledge : abs(frame.face.y - Self.place.seat.y) < 1e-6)
             } else {
                 #expect(end.held == end.troubles && frame.marks.allSatisfy { $0.opacity == 1 && abs($0.scale - Mark.scale) < 1e-6 })
-                #expect(frame.face.size == Stage.small && frame.face.y == Self.place.middle && abs(frame.face.x - (Self.place.right - end.room + 10)) < 1e-6)
+                #expect(frame.face.size == Stage.small && frame.face.y == Self.place.middle && frame.face.x == Self.place.right - 10)
                 #expect((frame.bolt != nil) == (end.held.isEmpty && end.isPlugged))
                 #expect(frame.face.eyes == (!end.held.isEmpty || !isNight || end.isHovered ? 1 : 0))
             }

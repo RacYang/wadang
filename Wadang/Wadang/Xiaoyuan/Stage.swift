@@ -1,7 +1,7 @@
 import CoreGraphics
 
-/// What the little one does: it sits by the time in the menu bar, steps aside to show a mark for
-/// each thing that wants a look, hops down behind the first window when the panel opens, and minds
+/// What the little one does: it sits right of the time in the menu bar, tosses a mark over the time
+/// for each thing that wants a look, hops down behind the first window when the panel opens, and minds
 /// the pointer. It can move, look, blink and grow; it is never squashed and never turned.
 ///
 /// All of it is worked out here, without drawing: `step` moves time on, `frame` says where
@@ -12,8 +12,11 @@ nonisolated struct Stage: Sendable {
 
     /// Where things are on the screen.
     struct Place: Equatable, Sendable {
-        /// In the menu bar, the right end of its room and the middle of the bar.
+        /// In the menu bar, its right end and the middle of the bar. It never leaves this place there.
         var right: CGFloat = 0
+        /// The time and the space between the two, left of it; 0 with the clock off. The marks are
+        /// left of that, so whatever comes or goes, the time stays.
+        var time: CGFloat = 0
         var middle: CGFloat = 12
         /// In the panel, where its middle is, and the edge it looks over: nothing of it shows below.
         var seat = CGPoint.zero
@@ -27,11 +30,15 @@ nonisolated struct Stage: Sendable {
     /// From the left: no connection comes first.
     static let order: [Block] = [.network, .load, .battery, .quota]
     /// Between marks, and between the last one and the time.
-    private static let gap: CGFloat = 1.6
-    /// How much of the bolt shows behind it.
+    private static let gap: CGFloat = 1.6, timeGap: CGFloat = 4
+    /// How much of the bolt shows behind it, on the side of the time.
     private static let boltWidth: CGFloat = 5.4
-    /// The farthest its eyes go, of its size.
-    private static let reach = 0.062
+    /// Between the time and it: the bolt and a little space, always there.
+    static let boltRoom: CGFloat = 7
+    /// How high a mark flies over the time: just clear of the digits.
+    private static let toss: CGFloat = 8.2
+    /// The farthest its eyes go, of its size. Small it looks farther, or it could not be told.
+    private static func reach(_ size: CGFloat) -> CGFloat { 0.1 - 0.038 * (size - small) / (large - small) }
     /// How high a hop goes: as low as a hop goes at all, so that it stays on the screen and off the
     /// icons next to it.
     private static let arc: CGFloat = 12
@@ -59,9 +66,11 @@ nonisolated struct Stage: Sendable {
     private(set) var isDucked = false
 
     private var time = 0.0
-    private var width: Motion, up = Motion(0), lookX = Motion(0), lookY = Motion(0), eyes = Motion(1), presence = Motion(1), bolt = Motion(0)
+    private var up = Motion(0), lookX = Motion(0), lookY = Motion(0), eyes = Motion(1), presence = Motion(1), bolt = Motion(0)
     private var sink = Motion(0), sway = Motion(0), leap = Motion(0)
+    /// How far each mark is on its way from behind it to its place, and how far from the time that is.
     private var marks: [Block: Motion] = Dictionary(uniqueKeysWithValues: order.map { ($0, Motion(0)) })
+    private var slots: [Block: Motion] = Dictionary(uniqueKeysWithValues: order.map { ($0, Motion(0)) })
 
     /// What a hop between the bar and the panel started from.
     private var origin = Face()
@@ -81,30 +90,35 @@ nonisolated struct Stage: Sendable {
     private enum Kind: Sendable { case mood, hop }
     private var later: [(at: Double, what: Later, kind: Kind)] = []
 
-    init() { width = Motion(Self.width([], isPlugged: false, isShortOfPower: false)) }
-
     var isMoving: Bool {
-        !later.isEmpty || !flights.isEmpty || marks.values.contains(where: \.isMoving)
-            || [width, up, lookX, lookY, eyes, presence, bolt, sink, sway, leap].contains(where: \.isMoving)
+        !later.isEmpty || !flights.isEmpty || marks.values.contains(where: \.isMoving) || slots.values.contains(where: \.isMoving)
+            || [up, lookX, lookY, eyes, presence, bolt, sink, sway, leap].contains(where: \.isMoving)
     }
     private var isLeaping: Bool { later.contains { $0.kind == .hop } }
 
-    /// Its room in the menu bar with `marks` out: whole points.
-    static func width(_ marks: [Block], isPlugged: Bool, isShortOfPower: Bool) -> Double {
-        let more = marks.isEmpty ? (isPlugged ? boltWidth : 0) : marks.reduce(0) { $0 + Mark.of($1, isOnPower: isShortOfPower).width * Mark.scale + gap }
-        return Double((small + more).rounded(.up))
-    }
+    /// From the last mark to the time, or with the clock off to it.
+    private var markGap: CGFloat { place.time == 0 ? Self.gap : Self.timeGap }
+    private func width(_ mark: Block) -> CGFloat { Mark.of(mark, isOnPower: isShortOfPower).width * Mark.scale }
 
-    /// The room it has or is about to have.
-    var room: CGFloat { CGFloat(Self.width(spot == .bar ? held : troubles, isPlugged: isPlugged, isShortOfPower: isShortOfPower)) }
+    /// What the item needs besides the time and itself, in whole points: the marks. With the clock
+    /// off the bolt has nothing else to stand in.
+    var room: CGFloat {
+        let marks = spot == .bar ? held : troubles
+        guard !marks.isEmpty else { return isPlugged && place.time == 0 ? Self.boltRoom : 0 }
+        return (marks.reduce(markGap - Self.gap) { $0 + width($1) + Self.gap }).rounded(.up)
+    }
 
     // MARK: time
 
     mutating func step(_ seconds: Double) {
         time += seconds
-        width.step(seconds); up.step(seconds); lookX.step(seconds); lookY.step(seconds); eyes.step(seconds); presence.step(seconds); bolt.step(seconds)
+        up.step(seconds); lookX.step(seconds); lookY.step(seconds); eyes.step(seconds); presence.step(seconds); bolt.step(seconds)
         sink.step(seconds); sway.step(seconds); leap.step(seconds)
-        for block in Self.order { marks[block]!.step(seconds) }
+        for block in Self.order {
+            marks[block]!.step(seconds)
+            slots[block]!.step(seconds)
+        }
+        tidy()
         let due = later.filter { $0.at <= time }
         later.removeAll { $0.at <= time }
         due.forEach { perform($0.what) }
@@ -144,8 +158,8 @@ nonisolated struct Stage: Sendable {
     }
 
     private mutating func look(_ x: Double, _ y: Double, _ duration: Double = 0.12) {
-        go(\.lookX, .init(duration, x * Self.reach, .out))
-        go(\.lookY, .init(duration, y * Self.reach, .out))
+        go(\.lookX, .init(duration, x, .out))
+        go(\.lookY, .init(duration, y, .out))
     }
 
     private mutating func look(at block: Block) {
@@ -153,7 +167,27 @@ nonisolated struct Stage: Sendable {
         look(x / far, y / far)
     }
 
-    private mutating func settleRoom() { go(\.width, hop(Self.width(held, isPlugged: isPlugged, isShortOfPower: isShortOfPower))) }
+    /// Each mark to its place: the last one next to the time.
+    private mutating func settleMarks() {
+        var slot = 0.0
+        for block in held.reversed() {
+            if marks[block]!.value == 0 { slots[block]!.set(slot) } else if slots[block]!.goal != slot { slots[block]!.go([hop(slot)], still: isStill) }
+            slot += width(block) + Self.gap
+        }
+    }
+    /// What has gone back behind it leaves its place to the others.
+    private mutating func tidy() {
+        let gone = held.filter { !troubles.contains($0) && marks[$0]!.value == 0 && !marks[$0]!.isMoving }
+        guard !gone.isEmpty else { return }
+        held.removeAll(where: gone.contains)
+        settleMarks()
+    }
+    /// From behind it over the time to its place.
+    private mutating func toss(_ block: Block) {
+        held = Self.order.filter { $0 == block || held.contains($0) }
+        settleMarks()
+        goMark(block, isNight ? .init(Motion.slowTime, 1, .slow) : .init(0.36, 1))
+    }
     private mutating func bounce() { if !isNight { go(\.up, .init(0.1, 2, .out), .init(0.1, 0, .in)) } }
 
     /// How it is when nothing happens: in the bar it looks ahead, or at the marks when there are
@@ -163,8 +197,8 @@ nonisolated struct Stage: Sendable {
         go(\.sway, .init(0.2, 0))
         go(\.up, .init(0.12, 0))
         if spot == .bar {
-            look(held.isEmpty ? 0 : 1, 0)
-            go(\.eyes, .init(0.12, !held.isEmpty || !isNight || isHovered ? 1 : 0))
+            look(troubles.isEmpty ? 0 : -1, 0)
+            go(\.eyes, .init(0.12, !troubles.isEmpty || !isNight || isHovered ? 1 : 0))
             if isHovered { look(0, 0.15) }
             return
         }
@@ -193,37 +227,35 @@ nonisolated struct Stage: Sendable {
             }
             return
         }
-        for other in troubles where other != block && marks[other]!.goal < 1 { goMark(other, .init(0.16, 1, .out)) }
+        for other in troubles where other != block && marks[other]!.goal < 1 { toss(other) }
         isOn ? cover(block) : lose(block)
     }
 
-    /// It steps to the left, a mark comes out from behind it, and it looks there.
+    /// With a little hop it tosses a mark over the time and looks after it.
     private mutating func cover(_ block: Block) {
-        held = troubles
-        marks[block]!.set(0)
         go(\.bolt, .init(0.1, 0))
-        goMark(block, .init(0.05, 0), hop(1))
-        settleRoom()
+        toss(block)
         go(\.sink, .init(0.1, 0))
         bounce()
-        blink()
-        go(\.lookX, .init(0.14, lookX.value), .init(0.14, Self.reach, .out))
-        go(\.lookY, .init(0.14, 0))
+        go(\.eyes, .init(0.08, 1))
+        go(\.lookX, .init(0.12, -0.7, .out), .init(0.24, -1))
+        go(\.lookY, .init(0.12, -0.7, .out), .init(0.24, 0))
+        if !isStill { after(isNight ? 0.5 : 0.36, .blink) }
     }
 
-    /// The mark goes back behind it and it steps back.
+    /// The mark comes back the way it went.
     private mutating func lose(_ block: Block) {
-        goMark(block, .init(0.18, 0, .in))
-        after(isStill ? 0 : 0.12, .uncover(isLast: troubles.isEmpty))
+        goMark(block, .init(0.3, 0))
+        go(\.lookX, .init(0.15, -0.7), .init(0.15, troubles.isEmpty ? 0 : -1))
+        go(\.lookY, .init(0.15, -0.7), .init(0.15, 0))
+        tidy()
+        after(isStill ? 0 : 0.26, .uncover(isLast: troubles.isEmpty))
     }
 
     private mutating func uncover(isLast: Bool) {
-        held = troubles
-        settleRoom()
         bounce()
         guard isLast else { return blink() }
-        look(0, 0, 0.18)
-        go(\.bolt, .init(0.3, 0), .init(0.2, isPlugged ? 1 : 0, .out))
+        go(\.bolt, .init(0.15, 0), .init(0.2, isPlugged ? 1 : 0, .out))
         if isNight, !isHovered { go(\.eyes, .init(0.4, 1), .init(0.3, 0)) } else { blink(2) }
     }
 
@@ -232,9 +264,8 @@ nonisolated struct Stage: Sendable {
         isPlugged = isOn
         if spot == .bar, held.isEmpty, !isLeaping {
             go(\.bolt, hop(isOn ? 1 : 0))
-            settleRoom()
             guard !isNight else { return }
-            let side = isOn ? Self.reach : 0
+            let side = isOn ? -1.0 : 0
             go(\.lookX, .init(0.12, side, .out), .init(0.3, side), .init(0.14, 0))
             after(0.5, .blink)
         } else if !isOn {
@@ -246,7 +277,7 @@ nonisolated struct Stage: Sendable {
     mutating func shortOfPower(_ isShort: Bool) {
         guard isShort != isShortOfPower else { return }
         isShortOfPower = isShort
-        if spot == .bar, held.contains(.battery) { settleRoom() }
+        if spot == .bar { settleMarks() }
     }
 
     /// Faded while nothing has been read.
@@ -281,7 +312,7 @@ nonisolated struct Stage: Sendable {
         guard spot == .panel, !isStill, !isNight, !isDucked, later.isEmpty else { return nil }
         let face = face, x = point.x - face.x, y = point.y - face.y, far = hypot(x, y), share = min(1, far / 40) / max(1, far)
         let there = CGPoint(x: x * share, y: y * share)
-        return hypot(there.x - lookX.goal / Self.reach, there.y - lookY.goal / Self.reach) < 0.15 ? nil : there
+        return hypot(there.x - lookX.goal, there.y - lookY.goal) < 0.15 ? nil : there
     }
 
     /// The pointer goes over the panel: it looks there.
@@ -316,7 +347,7 @@ nonisolated struct Stage: Sendable {
         go(\.up, .init(0.05, 0))
         go(\.eyes, .init(0.08, 1))
         go(\.sink, .init(0.14, 1, .in), .init(0.55, 1), .init(0.22, 0.34, .out), .init(0.75, 0.34))
-        go(\.lookX, .init(0.6, 0), .init(0.3, 0), .init(0.12, -Self.reach), .init(0.45, -Self.reach), .init(0.12, Self.reach * 0.6))
+        go(\.lookX, .init(0.6, 0), .init(0.3, 0), .init(0.12, -1), .init(0.45, -1), .init(0.12, 0.6))
         after(1.7, .forgive)
     }
 
@@ -385,10 +416,9 @@ nonisolated struct Stage: Sendable {
             held = troubles
             for block in troubles { marks[block]!.set(1) }
             bolt.set(troubles.isEmpty && isPlugged ? 1 : 0)
-            settleRoom()
+            settleMarks()
             return calm()
         }
-        width.set(Self.width([], isPlugged: isPlugged && troubles.isEmpty, isShortOfPower: isShortOfPower))
         look(-0.75, -0.65, 0.08)
         go(\.eyes, .init(0.08, 1))
         hop(to: .bar)
@@ -398,7 +428,6 @@ nonisolated struct Stage: Sendable {
         spot = .bar
         held = []
         guard !troubles.isEmpty else {
-            settleRoom()
             go(\.bolt, .init(0.3, isPlugged ? 1 : 0, .out))
             guard isNight, !isHovered else { return calm() }
             look(0, 0)
@@ -408,11 +437,8 @@ nonisolated struct Stage: Sendable {
     }
 
     private mutating func show(_ block: Block) {
-        held = Self.order.filter { $0 == block || held.contains($0) }
-        settleRoom()
-        marks[block]!.set(0)
-        goMark(block, hop(1))
-        look(1, 0)
+        toss(block)
+        look(-1, 0, 0.36)
         go(\.eyes, .init(0.1, 1))
     }
 
@@ -447,7 +473,7 @@ nonisolated struct Stage: Sendable {
     struct Frame: Equatable, Sendable {
         var spot: Spot
         var face: Face
-        /// In the menu bar, behind it.
+        /// In the menu bar.
         var marks: [ShownMark]
         /// The bolt's middle, and how much it is there.
         var bolt: CGPoint?
@@ -457,7 +483,7 @@ nonisolated struct Stage: Sendable {
     }
 
     private var face: Face {
-        let bar = Face(x: place.right - width.value + Self.small / 2, y: place.middle, size: Self.small)
+        let bar = Face(x: place.right - Self.small / 2, y: place.middle, size: Self.small)
         // All the way down it is out of sight.
         let seated = Face(x: place.seat.x + sway.value, y: place.seat.y + sink.value * (Self.large * 0.5 + place.ledge - place.seat.y + 0.5), size: Self.large)
         var face = spot == .bar ? bar : seated
@@ -468,20 +494,18 @@ nonisolated struct Stage: Sendable {
         }
         // Never past the top of the screen.
         face.y = max(face.y - up.value, face.size / 2)
-        (face.lookX, face.lookY, face.eyes, face.opacity) = (lookX.value, lookY.value, eyes.value, presence.value)
+        (face.lookX, face.lookY, face.eyes, face.opacity) = (lookX.value * Self.reach(face.size), lookY.value * Self.reach(face.size), eyes.value, presence.value)
         return face
     }
 
     private var marksNow: [ShownMark] {
-        let face = face
-        var right = place.right, shown: [ShownMark] = []
-        for block in held.reversed() {
-            let out = marks[block]!.value, width = Mark.of(block, isOnPower: isShortOfPower).width * Mark.scale
-            let there = right - width / 2
-            shown.append(ShownMark(block: block, x: face.x + (there - face.x) * out, y: place.middle - 0.3, scale: Mark.scale * (0.6 + 0.4 * min(1, max(0, out))), opacity: min(1, max(0, out * 4))))
-            right -= width + Self.gap
+        let face = face, end = place.right - Self.small - place.time - markGap
+        return held.map { block in
+            let out = min(1, max(0, marks[block]!.value)), there = end - slots[block]!.value - width(block) / 2
+            // Up at once, level over the digits, and down at the end, small until it lands.
+            let height = min(Self.toss, abs(there - face.x) * 0.2) * (1 - pow(2 * out - 1, 4)), landed = Motion.Curve.inOut.at(max(0, (out - 0.7) / 0.3))
+            return ShownMark(block: block, x: face.x + (there - face.x) * out, y: place.middle - 0.3 - height, scale: Mark.scale * (0.5 + 0.5 * landed), opacity: min(1, out * 8))
         }
-        return shown
     }
 
     var frame: Frame {
@@ -492,7 +516,7 @@ nonisolated struct Stage: Sendable {
                              scale: flight.scale + (1.5 - flight.scale) * sin(.pi * t * 0.8), opacity: t > 0.75 ? (1 - t) * 4 : 1)
         }
         return Frame(spot: spot, face: face, marks: spot == .bar ? marksNow : [],
-                     bolt: showsBolt ? CGPoint(x: face.x + Self.small / 2 - 5 + (Self.boltWidth + 0.8) * out, y: place.middle) : nil,
+                     bolt: showsBolt ? CGPoint(x: face.x - Self.small / 2 + 5 - (Self.boltWidth + 0.8) * out, y: place.middle) : nil,
                      boltOpacity: min(1, max(0, out * 3)), flying: flying)
     }
 

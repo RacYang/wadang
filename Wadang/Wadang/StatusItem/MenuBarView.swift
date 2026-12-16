@@ -6,9 +6,7 @@ final class MenuBarView: NSView {
     let stage = XiaoyuanLayers(.bar)
     var onPointer: (Bool) -> Void = { _ in }
     var onAppearance: () -> Void = {}
-    /// From the item's right end to the end of the little one's room: the time and the space before it.
-    var tail: CGFloat = 0 { didSet { if tail != oldValue { needsLayout = true } } }
-    /// The stage's right end and middle.
+    /// The item's right end and middle, in the stage's coordinates.
     var origin = CGPoint.zero { didSet { if origin != oldValue { needsLayout = true } } }
 
     override init(frame: NSRect) {
@@ -31,7 +29,7 @@ final class MenuBarView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        stage.place(origin: origin, at: CGPoint(x: bounds.maxX - tail, y: bounds.midY))
+        stage.place(origin: origin, at: CGPoint(x: bounds.maxX, y: bounds.midY))
         CATransaction.commit()
     }
 

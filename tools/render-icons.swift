@@ -5,6 +5,7 @@ import AppKit
 func item(_ troubles: [Block] = [], time: String? = "14:32", isPlugged: Bool = false, isShortOfPower: Bool = false, isNight: Bool = false, isKnown: Bool = true) -> MenuBarPicture {
     var stage = Stage()
     stage.isStill = true
+    stage.place.time = MenuBarPicture.span(of: time)
     stage.turn(night: isNight)
     stage.know(isKnown)
     stage.shortOfPower(isShortOfPower)

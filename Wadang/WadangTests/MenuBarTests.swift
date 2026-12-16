@@ -39,14 +39,15 @@ struct ReportsTests {
 
 @MainActor
 struct MenuBarPictureTests {
-    @Test func theWidthIsTheRoomAndTheTime() {
+    @Test func theWidthIsTheMarksTheTimeAndTheLittleOne() {
         let time = MenuBarPicture.width(of: "14:32")
         #expect(time == time.rounded() && time == MenuBarPicture.width(of: "00:00"))
         let lead = MenuBarPicture.lead
-        #expect(MenuBarPicture(time: "14:32", room: 20).width == lead + 20 + MenuBarPicture.gap + time)
-        #expect(MenuBarPicture(time: nil, room: 20).width == lead + 20)
+        #expect(MenuBarPicture(time: "14:32", room: 0).width == lead + time + Stage.boltRoom + Stage.small)
+        #expect(MenuBarPicture(time: "14:32", room: 16).width == lead + 16 + time + Stage.boltRoom + Stage.small)
+        #expect(MenuBarPicture(time: nil, room: 16).width == lead + 16 + Stage.small)
         // With only the clock on there is nothing in a colour of its own.
         #expect(MenuBarPicture(time: "14:32").width == lead + time && MenuBarPicture(time: "14:32").image().isTemplate)
-        #expect(!MenuBarPicture(time: "14:32", room: 20).image().isTemplate)
+        #expect(!MenuBarPicture(time: "14:32", room: 0).image().isTemplate)
     }
 }
