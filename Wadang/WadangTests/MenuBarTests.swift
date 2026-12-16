@@ -39,15 +39,16 @@ struct ReportsTests {
 
 @MainActor
 struct MenuBarPictureTests {
-    @Test func theWidthIsTheMarksTheTimeAndTheLittleOne() {
-        let time = MenuBarPicture.width(of: "14:32")
+    /// With the clock on it is as wide whatever it says, so nothing on the bar ever moves for it.
+    @Test func theWidthNeverGoesWithWhatIsSaid() {
+        let time = MenuBarPicture.width(of: "14:32"), lead = MenuBarPicture.lead
         #expect(time == time.rounded() && time == MenuBarPicture.width(of: "00:00"))
-        let lead = MenuBarPicture.lead
-        #expect(MenuBarPicture(time: "14:32", room: 0).width == lead + time + Stage.boltRoom + Stage.small)
-        #expect(MenuBarPicture(time: "14:32", room: 16).width == lead + 16 + time + Stage.boltRoom + Stage.small)
-        #expect(MenuBarPicture(time: nil, room: 16).width == lead + 16 + Stage.small)
+        let calm = MenuBarPicture(time: "14:32", hasXiaoyuan: true), saying = MenuBarPicture(time: "14:32", hasXiaoyuan: true, isSaying: true)
+        #expect(calm.width == lead + time + Stage.markRoom + Stage.small && saying.width == calm.width)
+        // With no time to keep in its place it grows to the left only while there is something.
+        #expect(MenuBarPicture(hasXiaoyuan: true).width == 28 && MenuBarPicture(hasXiaoyuan: true, isSaying: true).width == 43)
         // With only the clock on there is nothing in a colour of its own.
-        #expect(MenuBarPicture(time: "14:32").width == lead + time && MenuBarPicture(time: "14:32").image().isTemplate)
-        #expect(!MenuBarPicture(time: "14:32", room: 0).image().isTemplate)
+        let clock = MenuBarPicture(time: "14:32", hasXiaoyuan: false)
+        #expect(clock.width == lead + time && clock.image().isTemplate && !calm.image().isTemplate)
     }
 }

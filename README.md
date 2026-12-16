@@ -9,7 +9,7 @@ The state of your Mac in the menu bar, quiet until something wants a look, and a
 *Wadang* (瓦当) are the round carved tile ends that line the eaves of a traditional Chinese roof, one after another along the top edge. Wadang does the same along the top edge of your screen.
 
 <p align="center">
-  <img src="docs/images/menu-bar.png" width="468" alt="The menu bar item on a light and a dark menu bar: the time and a small yellow face; with one mark before the time; with four">
+  <img src="docs/images/menu-bar.png" width="468" alt="The menu bar item on a light and a dark menu bar: the time and a small yellow face; with no connection; with the CPU too busy">
 </p>
 <p align="center">
   <img src="docs/images/panel.png" width="400" alt="The panel: the CPU large on the left, the time, the network, the battery and the AI quota on the right, each a figure over a window in which paper rises">
@@ -22,7 +22,7 @@ The state of your Mac in the menu bar, quiet until something wants a look, and a
 
 ## Widgets
 
-In the menu bar there is only the time and Xiaoyuan (小圆), a small yellow face. When something wants a look it tosses a mark for it over the time: no network, the CPU or the memory short, the battery low, a quota running out. Click anywhere on it and Xiaoyuan hops down into the panel.
+In the menu bar there is only the time and Xiaoyuan (小圆), a small yellow face. Xiaoyuan is your Mac: it breathes calmly while there is little to do and faster the more there is, pants when the load is too much, shrinks and droops as the battery or a quota runs out, and looks about when there is no network. When something is wrong it holds up a red mark that says what. While all is well it says nothing unless you move the pointer onto it. Click it and Xiaoyuan hops down into the panel, next to what it is about.
 
 On the panel each widget is one large figure over a window in which paper rises with it, always in the same place. A red block means one thing: look here first. Click a block for more.
 

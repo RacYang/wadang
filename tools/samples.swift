@@ -103,22 +103,48 @@ func content(_ blocks: [Block] = Block.allCases, load: LoadStatus? = easy, use: 
     }, clock: clock)
 }
 
-/// Draws a panel with the little one in its seat, the card's corner at 0, 0.
+/// Draws a stage that stands still as the app's own layers show it, the stage's 0, 0 at that of `ctx`, which is y down.
+func draw(_ stage: Stage, isDark: Bool, in ctx: CGContext) {
+    // `render` takes no notice of a scale that is also one in depth.
+    func flatten(_ layer: CALayer) {
+        let t = layer.transform
+        layer.setAffineTransform(CGAffineTransform(a: t.m11, b: t.m12, c: t.m21, d: t.m22, tx: t.m41, ty: t.m42))
+        layer.sublayers?.forEach(flatten)
+    }
+    let layers = XiaoyuanLayers(), holder = CALayer(), flipped = CALayer(), far: CGFloat = 1000
+    layers.place(origin: .zero, at: .zero)
+    layers.play(Reel(standing: stage), from: 0, ledge: stage.place.ledge, isDark: isDark, scale: 4)
+    flatten(layers.root)
+    (holder.frame, flipped.frame) = (CGRect(x: 0, y: 0, width: far, height: far), CGRect(x: 0, y: 0, width: far, height: far))
+    // The layer that is rendered takes no notice of its own flip.
+    flipped.isGeometryFlipped = true
+    flipped.addSublayer(layers.root)
+    holder.addSublayer(flipped)
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: far)
+    ctx.scaleBy(x: 1, y: -1)
+    holder.render(in: ctx)
+    ctx.restoreGState()
+}
+
+/// Draws a panel with the little one in its seat, or beside the list's title, the card's corner at 0, 0.
 func draw(_ content: PanelContent, _ list: PanelList? = nil, isDark: Bool, in ctx: CGContext) {
     var content = content
     if let list, let i = content.faces.firstIndex(where: { $0.block == list.block }) { (content.faces[i].leader, content.faces[i].opens) = (nil, nil) }
     PanelScene(layout: content.layout, theme: .of(dark: isDark)).draw(content, list: list, in: ctx)
-    guard list == nil, let seat = content.seat else { return }
+    guard let seat = content.seat else { return }
     var stage = Stage()
     stage.isStill = true
     (stage.place.seat, stage.place.ledge) = (seat.middle, seat.ledge)
+    stage.place.listSeat = CGPoint(x: content.layout.list.minX + 129, y: content.layout.list.minY + 14)
     for place in content.layout.places { stage.place.windows[place.block] = CGPoint(x: place.box.midX, y: place.box.midY) }
-    for face in content.faces where face.tone == .alert { stage.trouble(face.block, true) }
+    let troubles = content.faces.filter { $0.tone == .alert }.map(\.block)
+    stage.read(MacState(cpu: 34, charge: troubles.contains(.battery) ? 8 : 78))
+    troubles.forEach { stage.trouble($0, true) }
     stage.comeDown()
-    ctx.saveGState()
-    ctx.clip(to: CGRect(x: 0, y: -100, width: 1000, height: 100 + seat.ledge))
-    XiaoyuanLook.draw(stage.frame.face, in: ctx)
-    ctx.restoreGState()
+    if let list { stage.enter(.block(list.block)) }
+    stage.run(2)
+    draw(stage, isDark: isDark, in: ctx)
 }
 
 func write(_ image: CGImage, _ name: String) {

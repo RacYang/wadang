@@ -1,8 +1,9 @@
 import AppKit
 
-/// Keeps the little one's stage going and shows it: in the menu bar item while it is there, in a
-/// window of its own while it is out. Each change is worked out to its end and handed to the system
-/// to play; nothing runs meanwhile but one timer for the end, and nothing at all when it is still.
+/// Keeps the little one's stage going and shows it: over its place in the menu bar item while it is
+/// there, in a window of its own while it is out. What it will do in the next seconds is worked out at
+/// once and handed to the system to play (`Reel`); nothing runs meanwhile but one timer for the next.
+/// While nobody can see it there is none, and it stands still.
 @MainActor
 final class Xiaoyuan {
     /// Where things are now; asked before each change.
@@ -15,126 +16,109 @@ final class Xiaoyuan {
         var isDark = false
     }
 
-    private(set) var stage = Stage()
+    private(set) var stage = Stage(seed: .random(in: .min ... .max))
     private let bar: XiaoyuanLayers
     private let outside = OutsideWindow()
+    /// When the stage was as it is, and what plays since.
     private var stamp = CACurrentMediaTime()
-    private var ending: DispatchWorkItem?
-    /// How it will be when what plays is over.
-    private var end: Stage?
-    private var strokes = Strokes()
+    private var reel: Reel?
+    private var timer: Timer?
+    /// Readings too little different to break off a breath for.
+    private var waiting: MacState?
 
     var ground: () -> Ground = { Ground() }
-    /// After every change, and once more when it has come to rest.
+    /// After every change.
     var onChange: () -> Void = {}
 
     init(bar: XiaoyuanLayers) { self.bar = bar }
 
-    var isPlaying: Bool { end != nil }
-    /// The marks' room in the menu bar: while they move, all they need on the way.
-    private(set) var room: CGFloat = 0
+    /// Whether it needs room beside it in the menu bar for what it says.
+    private(set) var isSaying = false
+    /// Whether anybody can see it.
+    var isInSight = true {
+        didSet {
+            guard isInSight != oldValue else { return }
+            if isInSight { stamp = CACurrentMediaTime() } else { catchUp(wasInSight: true) }
+            play(ground())
+        }
+    }
 
     /// What `change` does to it, from how it is now. `atOnce` skips the way there.
     func act(atOnce: Bool = false, _ change: (inout Stage) -> Void) {
-        catchUp()
+        catchUp(wasInSight: isInSight)
         let ground = ground(), reduces = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         stage.place = ground.place
-        stage.isStill = atOnce || reduces
+        stage.isQuiet = ProcessInfo.processInfo.isLowPowerModeEnabled
+        stage.isStill = atOnce || reduces || !isInSight
+        if let waiting { stage.read(waiting) }
+        waiting = nil
         change(&stage)
         stage.isStill = reduces
         play(ground)
+        onChange()
     }
 
     /// Looks or places have changed, it has not.
     func redraw() { act { _ in } }
 
-    private func catchUp() {
+    /// New readings: what makes no difference to see until its next breath waits for that.
+    func read(_ mac: MacState) {
+        guard mac != waiting ?? stage.mac else { return }
+        if timer != nil, stage.isLike(mac) { waiting = mac } else { act { $0.read(mac) } }
+    }
+
+    private func catchUp(wasInSight: Bool) {
         let now = CACurrentMediaTime()
-        stage.run(now - stamp)
+        if wasInSight { stage.run(now - stamp) }
         stamp = now
     }
 
     private func play(_ ground: Ground) {
-        ending?.cancel()
-        let (frames, end) = stage.ahead(), moves = frames.count > 1, isOut = frames.contains { $0.spot != .bar }
-        room = moves ? max(isPlaying ? room : stage.room, stage.room, end.room) : stage.room
-        self.end = moves ? end : nil
-        if isOut { outside.cover(outside.isVisible ? ground.area.union(outside.frame) : ground.area, top: ground.screenTop) } else if outside.isVisible { outside.orderOut(nil) }
+        timer?.invalidate()
+        timer = nil
+        let reel = isInSight ? Reel(of: stage) : Reel(standing: stage), isOut = stage.spot != .bar
+        self.reel = reel
+        if isOut { outside.cover(outside.isVisible ? ground.area.union(outside.frame) : ground.area, top: ground.screenTop) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for layer in isOut ? [bar, outside.stage] : [bar] {
-            layer.play(frames, ledge: stage.place.ledge, isShortOfPower: stage.isShortOfPower, isDark: ground.isDark, scale: ground.scale)
-        }
-        // Standing still in the menu bar it is in the item's own picture.
-        bar.root.isHidden = !moves
-        onChange()
+        let (home, other) = isOut ? (outside.stage, bar) : (bar, outside.stage)
+        home.play(reel, from: stamp, ledge: stage.place.ledge, isDark: ground.isDark, scale: ground.scale)
+        other.clear()
         CATransaction.commit()
-        guard moves else { return }
-        let ending = DispatchWorkItem { [weak self] in self?.rest() }
-        self.ending = ending
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double(frames.count) / Stage.framesPerSecond, execute: ending)
+        if !isOut, outside.isVisible { outside.orderOut(nil) }
+        let wasSaying = isSaying
+        isSaying = reel.isSaying
+        if isSaying != wasSaying { onChange() }
+        guard let next = reel.next else { return }
+        let timer = Timer(timeInterval: max(0, stamp + next - CACurrentMediaTime()), repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.goOn() } }
+        timer.tolerance = Reel.spare / 3
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
-    private func rest() {
-        guard let end else { return }
-        (stage, stamp, self.end) = (end, CACurrentMediaTime(), nil)
-        room = stage.room
-        if stage.spot == .bar {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            bar.root.isHidden = true
-            onChange()
-            CATransaction.commit()
-            outside.orderOut(nil)
-        } else {
-            onChange()
-        }
+    /// The next reel, from where this one ends.
+    private func goOn() {
+        guard let reel, let next = reel.next else { return }
+        (stage, stamp) = (reel.end, stamp + next)
+        if let waiting { return act { $0.read(waiting) } }
+        catchUp(wasInSight: true)
+        play(ground())
     }
 
     // MARK: the pointer
 
-    private func touches(_ point: CGPoint) -> Bool {
-        let seat = stage.place.seat
-        return stage.spot == .panel && !stage.isDucked && point.y < stage.place.ledge && hypot(point.x - seat.x, point.y - seat.y) < Stage.large / 2 + 2
-    }
-
     /// A press at a point of the screen; false when it is not on it.
     func press(_ point: CGPoint) -> Bool {
-        catchUp()
-        guard touches(point) else { return false }
-        act { $0.poke(min(1, max(-1, (point.x - $0.place.seat.x) / 16))) }
+        guard stage.spot == .panel || stage.spot == .list, stage.list != .zones else { return false }
+        catchUp(wasInSight: isInSight)
+        let face = stage.frame.face
+        guard stage.spot == .list || point.y < stage.place.ledge, hypot(point.x - face.x, point.y - face.y) < face.size / 2 + 2 else { return false }
+        act { $0.poke(min(1, max(-1, (point.x - face.x) / face.size * 2.6))) }
         return true
     }
 
-    /// The pointer over the panel, or off it with nil.
-    func point(_ point: CGPoint?) {
-        guard stage.spot == .panel else { return }
-        guard let point else { return act { $0.unwatch() } }
-        if touches(point) {
-            if let side = strokes.add(point.x, at: CACurrentMediaTime()) { act { $0.pet(side) } }
-        } else {
-            catchUp()
-            if stage.glance(at: point) != nil { act { $0.watch(point) } }
-        }
-    }
-}
-
-/// Tells a hand going to and fro from one passing by: three turns, none more than 0.6 s after the last.
-nonisolated struct Strokes: Sendable {
-    private var x: CGFloat?
-    private var way = 0.0
-    private var turns = 0
-    private var last: TimeInterval = 0
-
-    /// The way the hand goes, -1 or 1, once it strokes.
-    mutating func add(_ x: CGFloat, at time: TimeInterval) -> Double? {
-        defer { self.x = x }
-        if time - last > 0.6 { turns = 0 }
-        guard let before = self.x, abs(x - before) > 0.4 else { return nil }
-        let way: Double = x > before ? 1 : -1
-        if way != self.way { (self.way, turns, last) = (way, turns + 1, time) }
-        guard turns >= 3 else { return nil }
-        turns = 2
-        return way
+    /// The pointer comes onto a window of the panel, or leaves them with nil.
+    func point(at block: Block?) {
+        if stage.spot == .panel || stage.spot == .between, stage.list == nil, block != stage.asked { act { $0.ask(block) } }
     }
 }

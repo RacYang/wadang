@@ -3,7 +3,7 @@ import AppKit
 /// A window over the menu bar item and the panel that only the little one is drawn in, for as long
 /// as it is out of the menu bar. All clicks go through it.
 final class OutsideWindow: NSPanel {
-    let stage = XiaoyuanLayers(.outside)
+    let stage = XiaoyuanLayers()
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)

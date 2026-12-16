@@ -1,9 +1,9 @@
 import AppKit
 
-/// What the menu bar item shows besides its picture: the little one while it moves. It also says when
-/// the pointer is on the item. Clicks go to the button under it.
+/// What the menu bar item shows over its picture: the little one and what it says. It also says when the
+/// pointer is on the item. Clicks go to the button under it.
 final class MenuBarView: NSView {
-    let stage = XiaoyuanLayers(.bar)
+    let stage = XiaoyuanLayers()
     var onPointer: (Bool) -> Void = { _ in }
     var onAppearance: () -> Void = {}
     /// The item's right end and middle, in the stage's coordinates.
@@ -13,7 +13,6 @@ final class MenuBarView: NSView {
         super.init(frame: frame)
         let root = CALayer()
         root.isGeometryFlipped = true
-        stage.root.isHidden = true
         root.addSublayer(stage.root)
         layer = root
         wantsLayer = true

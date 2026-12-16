@@ -1,8 +1,7 @@
 import AppKit
 import Observation
 
-/// The one menu bar item: the time, right of it the little one, and left of it a mark for each thing
-/// that wants a look. A click anywhere on it opens the panel right under it, a right-click (or ⌃-click)
+/// The one menu bar item: the time, right of it the little one, and between them what it says. A click anywhere on it opens the panel right under it, a right-click (or ⌃-click)
 /// its menu.
 ///
 /// What the panel shows is the app's own setting (`ModuleChoice`). The item keeps the autosave
@@ -25,12 +24,14 @@ final class StatusItemController: NSObject {
             readWhatIsShown()
             close()
             report()
+            look()
         }
     }
     private var reports = Reports()
     private var reportAgain: DispatchWorkItem?
     private var picture: MenuBarPicture?
     private var isDark: Bool?
+    private var isLocked = false, isAsleep = false, isAway = false
     private var outsideClickMonitor: Any?
     private var systemObservers: [NSObjectProtocol] = []
     private var shownObservation: NSKeyValueObservation?
@@ -69,12 +70,13 @@ final class StatusItemController: NSObject {
         panel.onEscape = { [weak self] in self?.close() }
         panel.onShow = { [weak self] in self?.seat() }
         panel.onPress = { [weak self] in self?.xiaoyuan.press($0) ?? false }
-        panel.onPoint = { [weak self] in self?.xiaoyuan.point($0) }
+        panel.onPoint = { [weak self] in self?.xiaoyuan.point(at: $0) }
         shownObservation = item.observe(\.isVisible, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
                 if !self.item.isVisible { self.close() }
                 self.readWhatIsShown()
+                self.look()
             }
         }
         readWhatIsShown()
@@ -82,6 +84,7 @@ final class StatusItemController: NSObject {
         report(atOnce: true)
         watch()
         watchSystem()
+        watchSight()
     }
 
     // MARK: what is shown
@@ -151,28 +154,42 @@ final class StatusItemController: NSObject {
             reportAgain = again
             DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: again)
         }
-        let battery = sources.battery.status, hour = Calendar.current.component(.hour, from: .now), isNight = hour >= 23 || hour < 6
-        let isPlugged = on.contains(.battery) && battery?.connected == true, isShort = battery?.isUndersupplied == true
-        let isKnown = on.contains {
-            switch $0 {
-            case .load: sources.load.status != nil
-            case .network: sources.network.status != nil
-            case .battery: battery != nil
-            case .quota: !sources.quota.ledger.readings.isEmpty
-            }
+        let stage = xiaoyuan.stage, mac = macState(of: on), isKnown = !mac.known.isEmpty
+        guard showsXiaoyuan else { return render() }
+        guard atOnce || Set(stage.troubles) != reports.shown || stage.isKnown != isKnown || stage.place.hasClock != (time != nil) else {
+            xiaoyuan.read(mac)
+            return render()
         }
-        let stage = xiaoyuan.stage
-        guard showsXiaoyuan, atOnce || Set(stage.troubles) != reports.shown || stage.isPlugged != isPlugged || stage.isShortOfPower != isShort
-                || stage.isKnown != isKnown || stage.isNight != isNight || stage.place.time != MenuBarPicture.span(of: time) else { return render() }
         xiaoyuan.act(atOnce: atOnce) { stage in
-            stage.turn(night: isNight)
+            stage.read(mac)
             stage.know(isKnown)
-            stage.shortOfPower(isShort)
-            stage.plug(isPlugged)
-            // What is over goes first, so that the room is there for what comes.
+            // Of several at once the most urgent is told, and that is the last one.
+            for block in Stage.order.reversed() where reports.shown.contains(block) { stage.trouble(block, true) }
             for block in Stage.order where !reports.shown.contains(block) { stage.trouble(block, false) }
-            for block in Stage.order where reports.shown.contains(block) { stage.trouble(block, true) }
         }
+    }
+
+    /// What the little one is told of the Mac: of the blocks `on`, as they were read last.
+    private func macState(of on: Set<Block>) -> MacState {
+        var mac = MacState()
+        if on.contains(.load), let load = sources.load.status {
+            mac.cpu = Double(load.cpu)
+            mac.known.insert(.load)
+        }
+        if on.contains(.network), let network = sources.network.status {
+            if case .online(_, let down, _) = network { mac.download = down.bytesPerSecond / 1e6 }
+            mac.known.insert(.network)
+        }
+        if on.contains(.battery), let battery = sources.battery.status {
+            (mac.charge, mac.isPlugged, mac.isCharging) = (Double(battery.percent), battery.connected, battery.flow == .charging)
+            mac.isShortOfPower = battery.isUndersupplied
+            mac.known.insert(.battery)
+        }
+        if on.contains(.quota), let segment = tightest, let window = segment.window {
+            mac.quotaIsUsedUp = window.isEmpty
+            if !segment.stale { mac.known.insert(.quota) }
+        }
+        return mac
     }
 
     // MARK: the picture
@@ -191,10 +208,7 @@ final class StatusItemController: NSObject {
     private func render() {
         guard let button = item.button else { return }
         let stage = xiaoyuan.stage, clock = sources.clock, shows = showsXiaoyuan
-        // What it does in the panel changes nothing here.
-        let stands = shows && !xiaoyuan.isPlaying && stage.spot == .bar
-        let next = MenuBarPicture(time: time, room: shows ? xiaoyuan.room : nil, frame: stands ? stage.frame : nil,
-                                  corner: stands ? CGPoint(x: stage.place.right, y: stage.place.middle) : .zero, isShortOfPower: stands && stage.isShortOfPower)
+        let next = MenuBarPicture(time: time, hasXiaoyuan: shows, isSaying: shows && time == nil && xiaoyuan.isSaying)
         view.origin = CGPoint(x: stage.place.right, y: stage.place.middle)
         view.isHidden = !shows
         if next != picture {
@@ -204,13 +218,14 @@ final class StatusItemController: NSObject {
         }
         let time = modules.contains(.clock) ? [ClockText.accessibility(clock.now, zone: clock.zone)] : []
         let troubles = troubles, said = Stage.order.filter(reports.shown.contains).compactMap { troubles[$0] }
-        let state = shows ? (said.isEmpty ? ["没事"] : said) + (stage.isPlugged && !stage.isShortOfPower ? ["接着电"] : []) : []
+        let mac = stage.mac, isBusy = mac.isBusy || (mac.download ?? 0) >= Vigor.downloadStarts
+        let state = shows ? (said.isEmpty ? [isBusy ? "在忙" : "没事"] : said) + (mac.isPlugged && !mac.isShortOfPower ? ["接着电"] : []) : []
         let label = (time + state).joined(separator: "，")
         if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
     }
 
-    /// The item grows and shrinks on its left. Given a new length AppKit moves the right end, and the
-    /// system puts it back only a frame or so later: the time would jump aside and back.
+    /// With the clock off the item grows and shrinks, on its left. Given a new length AppKit moves the right end, and the
+    /// system puts it back only a frame or so later: the little one would jump aside and back.
     private func setWidth(_ width: CGFloat) {
         let window = item.button?.window, right = window?.frame.maxX
         item.length = width
@@ -224,13 +239,46 @@ final class StatusItemController: NSObject {
         func watch(_ center: NotificationCenter, _ name: Notification.Name, _ body: @escaping @MainActor () -> Void) {
             systemObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in Task { @MainActor in body() } })
         }
-        let clock = sources.clock, quota = sources.quota
+        let clock = sources.clock, quota = sources.quota, xiaoyuan = xiaoyuan
         watch(.default, .NSSystemClockDidChange) { clock.refresh() }
         watch(.default, .NSSystemTimeZoneDidChange) { clock.refresh() }
+        watch(.default, .NSProcessInfoPowerStateDidChange) { xiaoyuan.redraw() }
+        watch(NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { xiaoyuan.redraw() }
         watch(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) {
             clock.refresh()
             quota.refresh()
         }
+    }
+
+    // MARK: whether anybody sees it
+
+    /// The little one stands still, and nothing is drawn, while the screen is locked or off, another
+    /// user is at it, or the menu bar is away because an app has the whole screen.
+    private func watchSight() {
+        func watch(_ center: NotificationCenter, _ name: Notification.Name, _ object: Any? = nil, _ body: @escaping @MainActor (StatusItemController) -> Void) {
+            systemObservers.append(center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    body(self)
+                    self.look()
+                }
+            })
+        }
+        let workspace = NSWorkspace.shared.notificationCenter, system = DistributedNotificationCenter.default()
+        watch(workspace, NSWorkspace.screensDidSleepNotification) { $0.isAsleep = true }
+        watch(workspace, NSWorkspace.screensDidWakeNotification) { $0.isAsleep = false }
+        watch(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.isAway = true }
+        watch(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.isAway = false }
+        watch(system, Notification.Name("com.apple.screenIsLocked")) { $0.isLocked = true }
+        watch(system, Notification.Name("com.apple.screenIsUnlocked")) { $0.isLocked = false }
+        watch(.default, NSWindow.didChangeOcclusionStateNotification) { _ in }
+        look()
+    }
+
+    private func look() {
+        let isOut = item.button?.window?.occlusionState.contains(.visible) != true && !panel.isOpen
+        let isInSight = !isLocked && !isAsleep && !isAway && !isOut && item.isVisible && showsXiaoyuan
+        if isInSight != xiaoyuan.isInSight { xiaoyuan.isInSight = isInSight }
     }
 
     // MARK: the little one's places
@@ -246,27 +294,29 @@ final class StatusItemController: NSObject {
         let top = screen.frame.maxY
         // With the panel gone it still hops from where its seat was.
         var ground = Xiaoyuan.Ground(place: xiaoyuan.stage.place, area: frame.insetBy(dx: -40, dy: -10), screenTop: top, scale: screen.backingScaleFactor, isDark: item.button?.effectiveAppearance.isDark == true)
-        (ground.place.right, ground.place.time) = (frame.maxX, MenuBarPicture.span(of: time))
+        (ground.place.right, ground.place.hasClock) = (frame.maxX, time != nil)
         ground.place.middle = top - frame.midY
         guard let (corner, content, seat) = panel.shown else { return ground }
         let size = content.layout.size
         func point(_ p: CGPoint) -> CGPoint { CGPoint(x: corner.x + p.x, y: top - corner.y + p.y) }
         ground.area = ground.area.union(NSRect(x: corner.x, y: corner.y - size.height, width: size.width, height: size.height))
         for place in content.layout.places { ground.place.windows[place.block] = point(CGPoint(x: place.box.midX, y: place.box.midY)) }
+        // Between the title and the figure at the right.
+        ground.place.listSeat = point(CGPoint(x: content.layout.list.minX + 129, y: content.layout.list.minY + 14))
         if let seat { (ground.place.seat, ground.place.ledge) = (point(seat.middle), point(CGPoint(x: 0, y: seat.ledge)).y) }
         return ground
     }
 
-    /// After each change in the panel: it comes down where there is a seat, and ducks while a list
-    /// is open there.
+    /// After each change in the panel: it comes down where there is a seat, and goes along to a list.
     private func seat() {
         guard showsXiaoyuan, let (_, _, place) = panel.shown else { return }
-        let hasSeat = place != nil, stage = xiaoyuan.stage, isDucked = panel.isInList
-        guard stage.isOpen != hasSeat || stage.isDucked != (isDucked && hasSeat) || stage.place != ground.place else { return }
+        let hasSeat = place != nil, stage = xiaoyuan.stage, list = hasSeat ? panel.list : nil
+        guard stage.isOpen != hasSeat || stage.list != list || stage.place != ground.place else { return }
         xiaoyuan.act { stage in
             guard hasSeat else { return stage.goUp() }
             stage.comeDown()
-            stage.duck(isDucked)
+            if stage.list != nil, stage.list != list { stage.leave() }
+            if let list { stage.enter(list) }
         }
     }
 
@@ -291,6 +341,7 @@ final class StatusItemController: NSObject {
         sources.network.isWatched = true
         panel.open(visible, under: NSPoint(x: frame.midX, y: bottom), on: screen)
         item.button?.highlight(true)
+        look()
         // A real click on the menu bar item can also reach this global monitor, ahead of the
         // button's action; closing here would let `clicked` reopen the panel. The item handles its
         // own clicks, so they are left to it.
@@ -313,6 +364,7 @@ final class StatusItemController: NSObject {
         sources.network.isWatched = false
         // Whatever is on by now: if it came down it goes back.
         if xiaoyuan.stage.isOpen { xiaoyuan.act { $0.goUp() } }
+        look()
     }
 
     /// Lets the system place the menu as for any menu bar item: just below the bar, aligned with

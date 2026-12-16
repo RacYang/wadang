@@ -7,13 +7,13 @@ nonisolated struct Motion: Equatable, Sendable {
         /// A short hop: a spring of 0.30 s that goes a little too far, there in about 0.2 s and still
         /// after 0.3.
         case hop
-        /// At night: slower, and not too far.
+        /// With no strength for it: slower, and not too far.
         case slow
 
         func at(_ t: Double) -> Double {
             switch self {
             case .even: return t
-            case .inOut: return t < 0.5 ? 2 * t * t : 1 - pow(2 - 2 * t, 2) / 2
+            case .inOut: return (1 - cos(.pi * t)) / 2
             case .out: return 1 - pow(1 - t, 3)
             case .in: return t * t
             case .hop:

@@ -40,8 +40,8 @@ final class PanelController {
     var onEscape: () -> Void = {}
     /// A press on the panel, at a point of the screen; true when it was for someone else.
     var onPress: (CGPoint) -> Bool = { _ in false }
-    /// The pointer over the panel, or off it with nil.
-    var onPoint: (CGPoint?) -> Void = { _ in }
+    /// The pointer over a block of the first face, or off them with nil.
+    var onPoint: (Block?) -> Void = { _ in }
 
     /// Where the little one sits now; worked out once for each change of what is shown.
     private var seat: PanelSeat?
@@ -51,8 +51,16 @@ final class PanelController {
         guard isOpen, let content = view.content else { return nil }
         return (NSPoint(x: window.frame.minX + PanelCanvas.margin, y: window.frame.maxY - PanelCanvas.margin), content, seat)
     }
-    /// Whether a list is open.
-    var isInList: Bool { opened != nil }
+    /// What the open list is about.
+    var list: Stage.List? {
+        switch opened {
+        case .load: .block(.load)
+        case .battery: .block(.battery)
+        case .quota, .provider: .block(.quota)
+        case .zones: .zones
+        case nil: nil
+        }
+    }
 
     init(_ sources: Sources) {
         self.sources = sources
@@ -68,8 +76,8 @@ final class PanelController {
             return self.onPress(self.fromTop(point))
         }
         view.onPoint = { [weak self] point in
-            guard let self else { return }
-            self.onPoint(point.map(self.fromTop))
+            guard let self, self.opened == nil else { return }
+            self.onPoint(point.flatMap { point in self.view.content?.layout.places.first { $0.box.contains(point) }?.block })
         }
         view.onAppearance = { [weak self] in self?.refresh(moves: false) }
     }
@@ -113,7 +121,7 @@ final class PanelController {
         watching += 1
         let turn = watching
         withObservationTracking {
-            _ = (content(), list())
+            _ = (content(), listed())
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, self.isOpen, self.watching == turn else { return }
@@ -135,7 +143,7 @@ final class PanelController {
         }, clock: modules.contains(.clock) ? ClockFace(sources.clock.now, zone: sources.clock.zone) : nil)
     }
 
-    private func list() -> PanelList? {
+    private func listed() -> PanelList? {
         let now = Date.now
         switch opened {
         case .load(let part): return sources.load.status.map { .load(part, $0, use: appUse.use) }
@@ -150,11 +158,11 @@ final class PanelController {
         guard isOpen, let anchor else { return }
         // Reading every process costs a little: only while it is shown.
         appUse.isRunning = modules.contains(.load) || opened == .battery
-        var list = list()
+        var list = listed()
         // What it was about is gone.
         while list == nil, opened != nil, opened != .zones {
             opened = opened?.back
-            list = self.list()
+            list = listed()
         }
         var content = content()
         if let list, let i = content.faces.firstIndex(where: { $0.block == list.block }) {
