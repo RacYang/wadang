@@ -17,7 +17,7 @@ A macOS menu bar app: one menu bar item with a battery that replaces the system 
 - Not sandboxed since the per-app power: the App Sandbox refuses `proc_pid_rusage` on any other process. Up to 1.0.x it was sandboxed, so `SandboxMigration` copies the old container's settings (`~/Library/Containers/app.racoo.Wadang/…/app.racoo.Wadang.plist`) into the normal domain once at launch, before anything reads them; a key already set is kept. The same team's signature reads its own container without a prompt.
 - The item keeps the autosave name `battery` of the battery item it grew from, so macOS puts it where the user had that one.
 - Which modules show is the app's own setting (`ModuleChoice`, stored under `menuBarModules`, with the modules there were at the time under `menuBarModulesKnown`, so one added by an update shows while one turned off stays off; without that key the choice is from 1.0.6 or before, which had three): the menu checks AI 额度, 网络, 时钟, 负载, 电池 (菜单栏显示), and the last one shown cannot be unchecked. A Mac without a battery has no battery module. ⌘-dragging the item off the bar hides all of it (`isVisible`, KVO), and opening the app again brings it back (`applicationShouldHandleReopen`). The quota, the network and the load are read only while shown.
-- No numbers in the menu bar except the clock's time. Exact figures live in the panel. The item's right end stays where it is; it grows to the left. Only with nothing but the clock on is its picture a template image.
+- No numbers in the menu bar except the clock's time. Exact figures live in the panel. The item's right end stays where it is; it grows to the left. It has 8 pt empty on its left (`MenuBarPicture.lead`), in every state, because the control center on its right draws further inside its own place than other items do. Only with nothing but the clock on is its picture a template image.
 
 ## Data
 
@@ -39,7 +39,7 @@ A macOS menu bar app: one menu bar item with a battery that replaces the system 
 
 ## Code and tests
 
-- Parsing, smoothing, state, layout, shapes and what Xiaoyuan does live in types that need no window, covered by `WadangTests` (Swift Testing). They are the quick check: run them on the merged result before it lands on `main`. The test host is the unsandboxed app, so a test's defaults domain lands in the real `~/Library/Preferences`: use `ScratchDefaults`, which deletes it.
+- Parsing, smoothing, state, layout, shapes and what Xiaoyuan does live in types that need no window, covered by `WadangTests` (Swift Testing). They are the quick check: run them on the merged result before it lands on `main`. The test host is the unsandboxed app, so a test's defaults domain would land in the real `~/Library/Preferences`, and deleting it there comes too early: use `ScratchDefaults`, which keeps it in memory.
 - `tools/render-icons.sh` and `tools/render-panel.sh` render every state, light and dark, off screen into `build/render/` (sample states in `tools/samples.swift`); the panel one also writes the README's pictures (`readme-*.png`, copied to `docs/images/`). Use them to check any visual change before and after.
 - UI strings are Simplified Chinese and hard-coded for now.
 - The app icon is `Wadang/Wadang/AppIcon.icon` (Icon Composer). Glass, specular, shadow and translucency are off; layers swap per appearance with `hidden-specializations`. Its layer PNGs are generated outside this repo: regenerate them, do not edit by hand. `docs/images/icon.png` is its `ictool` Default export at 256 px.

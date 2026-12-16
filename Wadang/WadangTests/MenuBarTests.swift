@@ -42,10 +42,11 @@ struct MenuBarPictureTests {
     @Test func theWidthIsTheRoomAndTheTime() {
         let time = MenuBarPicture.width(of: "14:32")
         #expect(time == time.rounded() && time == MenuBarPicture.width(of: "00:00"))
-        #expect(MenuBarPicture(time: "14:32", room: 20).width == 20 + MenuBarPicture.gap + time)
-        #expect(MenuBarPicture(time: nil, room: 20).width == 20)
+        let lead = MenuBarPicture.lead
+        #expect(MenuBarPicture(time: "14:32", room: 20).width == lead + 20 + MenuBarPicture.gap + time)
+        #expect(MenuBarPicture(time: nil, room: 20).width == lead + 20)
         // With only the clock on there is nothing in a colour of its own.
-        #expect(MenuBarPicture(time: "14:32").width == time && MenuBarPicture(time: "14:32").image().isTemplate)
+        #expect(MenuBarPicture(time: "14:32").width == lead + time && MenuBarPicture(time: "14:32").image().isTemplate)
         #expect(!MenuBarPicture(time: "14:32", room: 20).image().isTemplate)
     }
 }

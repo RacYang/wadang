@@ -5,6 +5,10 @@ import AppKit
 struct MenuBarPicture: Equatable {
     static let height: CGFloat = 22
     static let gap: CGFloat = 4
+    /// Empty, on the left. macOS leaves 8 pt on either side of every item, and its own items on the
+    /// right, the control center first, draw some 7 pt further in: without this the little one
+    /// stands closer to its neighbour than the time does to the control center.
+    static let lead: CGFloat = 8
     static var font: NSFont { .monospacedDigitSystemFont(ofSize: 13, weight: .semibold) }
 
     /// Nil with the clock off.
@@ -21,7 +25,7 @@ struct MenuBarPicture: Equatable {
 
     /// The time and the space before it.
     var tail: CGFloat { time.map { Self.width(of: $0) + (room == nil ? 0 : Self.gap) } ?? 0 }
-    var width: CGFloat { (room ?? 0) + tail }
+    var width: CGFloat { Self.lead + (room ?? 0) + tail }
 
     func image() -> NSImage {
         let picture = self
